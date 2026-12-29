@@ -30,12 +30,22 @@ The limits below were reached by raising the reserve, not by spending the quota.
 | Conversation started by the user | Held when enabled, then released with **Resume now**. |
 | Claude session outside T3 | Never held. |
 
+## Real Codex and Antigravity turns in a hosted T3
+
+Quota Burn 0.4.0 with T3 0.1.18, on Linux. Two Codex accounts and one Antigravity
+account each ran a small goal, started by a weekly share at the start of the week.
+
+| Path | Result |
+| --- | --- |
+| Codex goal reaches the session reserve | Held before its next model request; nothing ran for about a minute. |
+| Antigravity goal reaches the session reserve | Held before its next tool call; nothing ran for 50 seconds. |
+| Limit lifted | The same run continued and completed its goal without a Stop or a new message. |
+
 ## Not validated end to end
 
-- Codex and Antigravity turns held by Quota Burn's own hook. Both hold paths have
-  simulated tests only. A Codex turn held for 11 minutes by a similar hook did
-  continue in T3.
-- Weekly plans over a real week, and goals crossing several real resets.
+- Codex and Antigravity holds longer than about a minute. A Codex turn held for
+  11 minutes by a similar hook did continue in T3.
+- Weekly plans over a full week, and goals crossing several real resets.
 - Codex plans that report only a weekly quota.
 - Reset-credit redemption for Codex or Claude, including uncertain outcomes.
 - ARM64 and macOS installations.

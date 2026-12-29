@@ -65,6 +65,12 @@ writing. The first change to a file keeps a `.before-quota-burn` copy. Codex run
 new or changed hook only after you approve it in `/hooks`. T3 creates the
 Antigravity profile when you add the provider, so install the hooks afterwards.
 
+If `/hooks` does not list the hook, open Codex with `codex --no-daemon`: its
+background server can be an older version. With a second Codex account in T3 (a
+shadow home), opening Codex there can create `slash_command_usage.json` and
+`slash_command_usage.lock`. T3 then refuses to start that account until you replace
+them with links to the main Codex home.
+
 **Managed goals.** The session reserve, a stale or unreadable quota and other
 manual work hold the turn. The weekly reserve, a pause, a campaign end and safety
 checks still use Stop. If no hook has answered during a run, Quota Burn uses Stop
