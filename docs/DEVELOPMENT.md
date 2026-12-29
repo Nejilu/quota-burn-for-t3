@@ -31,6 +31,7 @@ run real model or reset tests without authorization for that specific operation.
 | Module | Responsibility |
 | --- | --- |
 | `server/planner.mjs` | Quota capacity and start-time calculations |
+| `server/week.mjs` | Weekly plan: shares and the current week |
 | `server/engine.mjs` | Policies, campaigns and scheduling |
 | `server/native-engine.mjs` | Native goal ownership, monitoring, Stop and resume |
 | `server/t3.mjs`, `server/t3-compat.mjs` | T3 connection, protocol negotiation and normalization |

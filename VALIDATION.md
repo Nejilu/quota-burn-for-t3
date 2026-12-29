@@ -5,9 +5,9 @@ Versions tested on 29 December 2026: T3 0.1.18, Codex CLI 0.180.0, Claude Code
 
 ## Automated checks
 
-TypeScript validation, 115 automated tests and the production build. Run
+TypeScript validation, 127 automated tests and the production build. Run
 `npm.cmd run typecheck`, `npm.cmd test` and `npm.cmd run build`. The suite covers
-planner boundaries, policies and campaign caps, provider normalization, protocol
+planner boundaries, weekly plans, policies and campaign caps, provider normalization, protocol
 compatibility, native ownership and Stop, hooks and holds, the hook installer,
 watchdog behavior, and HTTP session/origin/CSRF checks.
 
@@ -35,7 +35,7 @@ The limits below were reached by raising the reserve, not by spending the quota.
 - Codex and Antigravity turns held by Quota Burn's own hook. Both hold paths have
   simulated tests only. A Codex turn held for 11 minutes by a similar hook did
   continue in T3.
-- Goals crossing real session and weekly resets several times.
+- Weekly plans over a real week, and goals crossing several real resets.
 - Codex plans that report only a weekly quota.
 - Reset-credit redemption for Codex or Claude, including uncertain outcomes.
 - ARM64 and macOS installations.

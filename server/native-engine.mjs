@@ -1,6 +1,6 @@
 import { overlappingWorkspace } from './platform.mjs';
 import { randomUUID } from 'node:crypto';
-import { isBusy, userIntervened, campaignEnd, plan, quotaWindowsValid } from './planner.mjs';
+import { isBusy, userIntervened, campaignEnd, plan, quotaWindowsValid, weeklyKeep } from './planner.mjs';
 import { extraQuotaBlock,readingMaxAge,unstarted } from './providers.mjs';
 import { nativeSessions } from './gate.mjs';
 
@@ -49,6 +49,7 @@ export async function launchV2(project,account,campaign,{single=false}={}) {
     campaignId:campaign?.id||null,threadId,messageId:randomUUID(),commandId:randomUUID(),createCommandId:randomUUID(),
     status:'prepared',startedAt:iso(),baselineUserIds:(thread?.messages||[]).filter(m=>m.role==='user').map(m=>m.id),single,
     model:project.model,maxMinutes:project.maxMinutes,nativeTurnIds:[],countedTurns:0,objective:native?objective:null};
+  weeklyKeep(run,account,this.policy(account.id));
   const modelSelection={instanceId:instance.id,model:project.model,options:project.options};
   run.command={type:'message.dispatch',commandId:run.commandId,threadId,messageId:run.messageId,text,attachments:[],modelSelection,dispatchMode:{type:'start_immediately'}};
   this.store.put('runs',run);
@@ -139,6 +140,7 @@ export async function pollNativeRun(run) {
   run.goal=thread.goal;run.nativeSessions=nativeSessions(thread);
   const a=this.accounts().find(a=>a.id===run.accountId),policy=this.policy(run.accountId);
   const c=run.campaignId?this.store.get('campaigns',run.campaignId):null;
+  const keep=a?.weekly?weeklyKeep(run,a,policy):policy.weeklyReserve;
   const reserves={weeklyReserve:c?.weeklyReserve??policy.weeklyReserve,sessionReserve:c?.sessionReserve??policy.sessionReserve};
   const latestNative=[...turns].sort((a,b)=>Date.parse(b.startedAt)-Date.parse(a.startedAt))[0];
   if(run.holdTurn!==latestNative?.id){run.holdTurn=latestNative?.id;run.heldMs=0;}
@@ -146,10 +148,11 @@ export async function pollNativeRun(run) {
   const expired=run.maxMinutes>0&&Date.now()-Date.parse(latestNative?.startedAt||run.startedAt)-heldMs>run.maxMinutes*60000;
   const stale=!a||!a.checkedAt||!Number.isFinite(Date.parse(a.checkedAt))||Date.now()-Date.parse(a.checkedAt)>readingMaxAge(a,300000);
   const invalidQuota=a&&(!quotaWindowsValid(a)||['auth','unknown'].includes(plan(a,policy,c).code)||Date.parse(a.checkedAt)>Date.now()+60000||[a.session,a.weekly].some(w=>w&&!unstarted(w)&&(!Number.isFinite(Date.parse(w.resetsAt))||Date.parse(w.resetsAt)<=Date.now())));
-  const limit=a&&(invalidQuota||extraQuotaBlock(a,reserves)||a.unavailable||!a.weekly||100-a.weekly.usedPercent<=reserves.weeklyReserve||a.session&&100-a.session.usedPercent<=reserves.sessionReserve);
+  const limit=a&&(invalidQuota||extraQuotaBlock(a,reserves)||a.unavailable||!a.weekly||100-a.weekly.usedPercent<=(c?reserves.weeklyReserve:keep)||a.session&&100-a.session.usedPercent<=reserves.sessionReserve);
+  const shareUsed=!c&&a?.weekly&&100-a.weekly.usedPercent<=keep&&100-a.weekly.usedPercent>policy.weeklyReserve;
   // The weekly budget ends the work. Other limits only suspend it.
   const extra=a&&extraQuotaBlock(a,reserves);
-  const spent=a?.weekly&&100-a.weekly.usedPercent<=reserves.weeklyReserve||extra?.code==='reserve'&&extra.kind!=='session'||a&&plan(a,policy,c).code==='auth';
+  const spent=a?.weekly&&100-a.weekly.usedPercent<=(c?reserves.weeklyReserve:keep)||extra?.code==='reserve'&&extra.kind!=='session'||a&&plan(a,policy,c).code==='auth';
   const campaignStopped=run.campaignId&&(!c||!c.enabled||['paused','completed'].includes(c.status)||(campaignEnd(c)&&Date.parse(campaignEnd(c))<=Date.now())||(c.maxPoints!=null&&(c.consumedPoints||0)>=c.maxPoints));
   const summaries=turns.filter(t=>t.status==='completed').map(t=>thread.messages.filter(m=>m.role==='assistant'&&m.nativeTurnId===t.id).map(m=>m.text).join(' ').replace(/\s+/g,' ').trim()).filter(Boolean).slice(-3);
   const repeated=summaries.length===3&&summaries.every(x=>x===summaries[0]);
@@ -162,7 +165,7 @@ export async function pollNativeRun(run) {
   const guardAbsent=this.requireWatchdog&&(!guard||!Number.isFinite(Date.parse(guard.checkedAt))||Date.now()-Date.parse(guard.checkedAt)>15000);
   const unsafeRecovery=this.t3.rawConfig?.settings?.autoResumeLimitedThreads===true;
   let reason=run.stopReason;
-  if(!reason){reason=repeated?'Three identical native summaries: check progress.':prohibited?'Managed work paused.':guardAbsent?'Quota Burn watchdog unavailable.':unsafeRecovery?'Disable automatic usage-limit recovery in T3.':expired?'Maximum native turn duration reached.':stale?'Quotas have been unavailable for too long.':campaignStopped?(c?.reason||'Campaign stopped.'):limit?(a?.unavailable||'Quota reserve reached.'):turnsLimited?'Native turn limit reached.':otherWork?'Manual work takes priority.':null;}
+  if(!reason){reason=repeated?'Three identical native summaries: check progress.':prohibited?'Managed work paused.':guardAbsent?'Quota Burn watchdog unavailable.':unsafeRecovery?'Disable automatic usage-limit recovery in T3.':expired?'Maximum native turn duration reached.':stale?'Quotas have been unavailable for too long.':campaignStopped?(c?.reason||'Campaign stopped.'):limit?(a?.unavailable||(shareUsed?'Weekly share used.':'Quota reserve reached.')):turnsLimited?'Native turn limit reached.':otherWork?'Manual work takes priority.':null;}
   // Never infer completion from the end of one phase: native goals own their lifecycle.
   const working=workStates.has(current.status)||!finishedStates.has(current.status);
   const goalWorking=run.native&&thread.goal?.status==='active'&&working;

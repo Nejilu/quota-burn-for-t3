@@ -140,6 +140,7 @@ Account defaults:
 
 | Setting | Default |
 | --- | --- |
+| Weekly plan | One share of 100%, before the weekly reset |
 | Weekly quota to keep | 10% remaining |
 | Session quota to keep | 5% remaining |
 | Time to use one full window | 60 minutes |
@@ -148,6 +149,12 @@ Account defaults:
 | Goal turn/duration limits | Unlimited |
 | Campaign cumulative cap | Unlimited when blank |
 | Automatic reset credit use | Off |
+
+The **weekly plan** splits each week's quota into shares. Each share is used at the
+start of the week, after a delay, or before the weekly reset. For example, 50% at
+the start and 50% before the reset: if the provider resets quotas early, the first
+half was not wasted, and the next week starts with a new first share. See
+[Weekly plan](docs/CONFIGURATION.md#weekly-plan).
 
 The scheduler accounts for partially used sessions and the usable portion of the
 last session before the weekly reset. Forecasts depend on your usage estimates;

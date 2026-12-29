@@ -122,6 +122,28 @@ minutes, so both limits are five minutes longer for Claude; explicit provider un
 invalid windows can stop it sooner. Quota reporting and Stop latency mean reserves
 are monitored targets, not exact spending guarantees.
 
+### Weekly plan
+
+Set it in the account policy. A plan has 1 to 10 shares of the weekly quota:
+
+| Moment | Use |
+| --- | --- |
+| At the start of the week | As soon as a new weekly window is available. |
+| After a delay | From a number of days and hours after the start of the week. |
+| Before the weekly reset | As late as possible, using the calculation above. |
+
+- Shares add up and follow the account's real usage. With 30% at the start and 20%
+  after two days, Quota Burn stops at 30% used, then continues to 50% after two days.
+  Your own usage counts, so a share you already used is not started.
+- A share still waits for session quota, and **Weekly quota to keep** still applies.
+- When a share is used, the goal stops and continues with the next share.
+- Shares below 100% in total leave the rest for you.
+- An early provider reset starts a new week: the plan begins again.
+- A goal never carries the previous week's share into a new week.
+- Campaigns use their own limits and ignore the weekly plan.
+
+The default is one share of 100% before the weekly reset.
+
 ## Goals, Stop and resume
 
 On supported T3 protocol 2 providers, the saved text is sent as `/goal <text>`.
