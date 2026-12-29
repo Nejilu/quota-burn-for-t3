@@ -10,3 +10,5 @@
 !public/**
 !server/
 !server/**
+!hooks/
+!hooks/**
