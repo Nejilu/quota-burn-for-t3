@@ -7,7 +7,7 @@ import { sameWorkspace } from './platform.mjs';
 import { homedir } from 'node:os';
 import { createHash,randomUUID } from 'node:crypto';
 import { T3_ORIGIN,T3_HOME,T3_BINARY,ROOT,T3_TOKEN_FILE,CODEX_BINARY,CLAUDE_BINARY } from './paths.mjs';
-import { providers } from './providers.mjs';
+import { providers,antigravityWindow,antigravityModel } from './providers.mjs';
 const execute=promisify(execFile);
 const hash=s=>createHash('sha256').update(s).digest('hex').slice(0,20);
 
@@ -25,13 +25,16 @@ export class T3Adapter {
       const cfg = envelope.config || {};
       const environment = Object.fromEntries((envelope.environment || []).map(e => [e.name,e.value]));
       const explicit = p.driver === 'codex' ? cfg.shadowHomePath || cfg.homePath : cfg.homePath;
-      const inherited = p.driver === 'codex' ? environment.CODEX_HOME || (!this.remote?process.env.CODEX_HOME:null) : environment.CLAUDE_CONFIG_DIR || (!this.remote?process.env.CLAUDE_CONFIG_DIR:null);
+      const antigravity = p.driver === 'antigravity';
+      const inherited = antigravity ? null : p.driver === 'codex' ? environment.CODEX_HOME || (!this.remote?process.env.CODEX_HOME:null) : environment.CLAUDE_CONFIG_DIR || (!this.remote?process.env.CLAUDE_CONFIG_DIR:null);
       const chosen = explicit?.trim() || inherited || join(homedir(),p.driver === 'codex' ? '.codex' : '.claude');
       const home = this.remote?chosen:resolve(chosen.startsWith('~') ? join(homedir(),chosen.slice(2)) : chosen);
-      const filesAllowed=this.providerLocal&&(!this.remote||!!(explicit?.trim()||inherited)&&isAbsolute(home));
+      const filesAllowed=!antigravity&&this.providerLocal&&(!this.remote||!!(explicit?.trim()||inherited)&&isAbsolute(home));
       const accountConfigPath = p.driver === 'claudeAgent' ? explicit?.trim() || inherited ? join(home,'.claude.json') : join(homedir(),'.claude.json') : null;
       let identity = p.auth?.profileId || p.usageLimits?.credentialFingerprint || null;
-      if (p.driver === 'codex') {
+      // T3 owns the Google sign-in and reads its limits. Quota Burn never opens that profile.
+      if (antigravity) identity = 'antigravity:' + (p.auth?.email || identity || p.instanceId);
+      else if (p.driver === 'codex') {
         if(filesAllowed)try { const auth = JSON.parse(await readFile(join(home,'auth.json'),'utf8')); identity = auth.tokens?.account_id || auth.account_id || identity; } catch {}
         identity ||= this.remote?(p.auth?.email||explicit||inherited||p.instanceId):p.auth?.email || await realpath(join(home,'auth.json')).catch(() => join(home,'auth.json'));
       } else {
@@ -41,15 +44,15 @@ export class T3Adapter {
         identity = 'claudeAgent:' + (identity || (this.remote?(p.auth?.email||explicit||inherited||p.instanceId):await realpath(home).catch(() => home)));
       }
       const key = hash(String(identity));
-      const windows = p.usageLimits?.windows || [];
-      const session = windows.find(w => ['five_hour','primary'].includes(w.id) && w.kind === 'session') || windows.find(w => w.kind === 'session') || null;
-      const weekly = windows.find(w => ['seven_day','secondary'].includes(w.id) && w.kind === 'weekly') || (windows.filter(w => w.kind === 'weekly').length === 1 ? windows.find(w => w.kind === 'weekly') : null) || null;
+      const windows = (p.usageLimits?.windows || []).filter(w => !antigravity || antigravityWindow(w));
+      const session = windows.find(w => ['five_hour','primary','gemini-5h'].includes(w.id) && w.kind === 'session') || windows.find(w => w.kind === 'session') || null;
+      const weekly = windows.find(w => ['seven_day','secondary','gemini-weekly'].includes(w.id) && w.kind === 'weekly') || (windows.filter(w => w.kind === 'weekly').length === 1 ? windows.find(w => w.kind === 'weekly') : null) || null;
       const extraWindows = windows.filter(w => w !== session && w !== weekly);
       const resetAllowed = filesAllowed && p.auth?.status === 'authenticated' && !p.usageLimits?.unavailable &&
         !['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_BASE_URL','CLAUDE_CODE_USE_BEDROCK','CLAUDE_CODE_USE_VERTEX'].some(k => environment[k]);
       const instance = { id:p.instanceId,driver:p.driver,name:p.displayName || p.instanceId,
-        models:(p.models || []).map(m => ({id:m.slug,name:m.name,options:m.capabilities?.optionDescriptors || []})),
-        home,binary:this.remote?(p.driver==='codex'?CODEX_BINARY:CLAUDE_BINARY):cfg.binaryPath || null,accountConfigPath,version:p.version,resetAllowed,installed:p.installed,nativeGoals:this.compatibility?.nativeGoals===true&&(p.slashCommands||[]).some(c=>c.name==='goal') };
+        models:(p.models || []).filter(m => !antigravity || antigravityModel(m)).map(m => ({id:m.slug,name:m.name,options:m.capabilities?.optionDescriptors || []})),
+        home:antigravity?null:home,binary:antigravity?null:this.remote?(p.driver==='codex'?CODEX_BINARY:CLAUDE_BINARY):cfg.binaryPath || null,accountConfigPath,version:p.version,resetAllowed,installed:p.installed,nativeGoals:this.compatibility?.nativeGoals===true&&(p.slashCommands||[]).some(c=>c.name==='goal') };
       const limits = {checkedAt:p.usageLimits?.checkedAt || p.checkedAt,session,weekly,extraWindows,
         resetCredits:p.usageLimits?.resetCredits || null,unavailable:p.usageLimits?.unavailable?.reason || null};
       const existing = groups.get(key);
@@ -62,7 +65,7 @@ export class T3Adapter {
       groups.set(key,{id:key,driver:p.driver,providerName:providers[p.driver].name,
         name:p.displayName || p.auth?.label || p.instanceId,label:p.auth?.email || p.auth?.label || providers[p.driver].name + ' account',
         authStatus:p.auth?.status,installed:p.installed,instances:[instance],...limits,
-        capabilities:{quotaWindows:true,resetCredits:this.providerLocal&&(!this.remote||resetAllowed)&&(p.driver === 'codex' || process.platform !== 'darwin' && resetAllowed),detailedCredits:this.providerLocal},
+        capabilities:{quotaWindows:true,resetCredits:!antigravity&&this.providerLocal&&(!this.remote||resetAllowed)&&(p.driver === 'codex' || process.platform !== 'darwin' && resetAllowed),detailedCredits:!antigravity&&this.providerLocal},
         defaultWindowWeeklyPoints:providers[p.driver].windowWeeklyPoints});
     }
     return [...groups.values()];

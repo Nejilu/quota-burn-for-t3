@@ -1,0 +1,115 @@
+// Agent hooks ask this gate before their next step. A held step keeps the T3
+// turn open and resumes in place, without Stop or a follow-up message.
+import { driverOf,readingMaxAge,unstarted } from './providers.mjs';
+import { activeStatuses,isBusy } from './planner.mjs';
+
+const drivers={codex:'codex',claude:'claudeAgent',antigravity:'antigravity'};
+const identifier=/^[\w.:-]{1,200}$/;
+// A hook asks again every few seconds. Silence means its process ended.
+export const WAITER_TTL_MS=20000;
+const LOOKUP_MS=5000;
+const FRESH_MS=300000;
+// Without new readings, release a conversation this long after its known reset.
+const UNREAD_MS=600000;
+
+export const nativeSessions=thread=>[...new Set((thread?.providerThreads||[]).map(t=>t.nativeThreadRef?.nativeId).filter(Boolean))];
+
+// Limits for conversations the user started. Unlike managed work, an unknown
+// quota never blocks them; it only keeps an existing hold in place.
+export function conversationLimit(account,policy,now=Date.now(),held=null){
+  const checked=Date.parse(account?.checkedAt);
+  if(!account||account.unavailable||!Number.isFinite(checked)||now-checked>readingMaxAge(account,FRESH_MS))return held?.until&&now-Date.parse(held.until)<UNREAD_MS?held:null;
+  const hits=[];
+  for(const [window,keep,kind] of [[account.session,policy.holdSession,'session'],[account.weekly,policy.holdWeekly,'weekly']]){
+    if(!window||unstarted(window)||!Number.isFinite(window.usedPercent)||100-window.usedPercent>keep)continue;
+    const reset=Date.parse(window.resetsAt);
+    // The window ended after this reading. Wait for the next one if already held.
+    if(Number.isFinite(reset)&&reset<=now){if(held)hits.push(held);continue;}
+    hits.push({kind,reason:kind==='session'?'Session limit reached.':'Weekly limit reached.',until:Number.isFinite(reset)?new Date(reset).toISOString():null});
+  }
+  return hits.sort((a,b)=>Date.parse(b.until||0)-Date.parse(a.until||0))[0]||null;
+}
+
+export class Gate {
+  constructor(engine){this.engine=engine;this.waiters=new Map();this.seen=new Map();this.sessions=new Map();this.missed=new Map();this.skipped=new Map();}
+  live(now=Date.now()){for(const [id,w] of this.waiters)if(now-w.lastSeen>WAITER_TTL_MS)this.waiters.delete(id);return [...this.waiters.values()];}
+  holding(runId){return this.live().some(w=>w.runId===runId);}
+  lastSeen(runId){return this.seen.get(runId)||0;}
+  // One row per conversation: parallel tool calls wait together.
+  list(){const rows=new Map();for(const w of this.live()){const old=rows.get(w.threadId);if(!old||w.since<old.since)rows.set(w.threadId,w);}
+    return [...rows.values()].map(({threadId,title,projectId,accountId,runId,reason,until,since})=>({threadId,title,projectId,accountId,managed:!!runId,reason,until,since:new Date(since).toISOString()}));}
+  release(threadId){
+    const held=this.live().filter(w=>w.threadId===threadId);
+    if(!held.length)throw new Error('This conversation is no longer on hold.');
+    if(held.some(w=>w.runId))throw new Error('Pause or resume the goal instead.');
+    const until=Math.max(...held.map(w=>Date.parse(w.until)||0),Date.now()+60000);
+    this.skipped.set(threadId,until);
+    this.engine.store.log('hold',`Released: ${held[0].title}`,{threadId});
+  }
+
+  async decide({provider,session,root,id}={}){
+    const driver=drivers[provider],ids=[session,root].filter(v=>typeof v==='string'&&identifier.test(v)),now=Date.now();
+    if(!driver||!ids.length||typeof id!=='string'||!identifier.test(id))return {hold:false};
+    const previous=this.waiters.get(id)||null;
+    let target=await this.managed(driver,ids,now);
+    if(target===undefined)target=await this.conversation(driver,ids,previous,now);
+    if(!target){this.waiters.delete(id);return {hold:false};}
+    if(!previous&&!target.runId&&!this.live(now).some(w=>w.threadId===target.threadId))
+      this.engine.store.log('hold',`On hold: ${target.title}`,{threadId:target.threadId});
+    this.waiters.set(id,{...target,since:previous?.since||now,lastSeen:Date.now()});
+    return {hold:true,until:target.until||null};
+  }
+
+  // Undefined when Quota Burn did not start this conversation, null to continue.
+  async managed(driver,ids,now){
+    const runs=this.engine.runs().filter(r=>r.wireProtocol===2&&activeStatuses.includes(r.status)&&r.driver===driver);
+    for(const run of runs){
+      let known=run.nativeSessions?.some(s=>ids.includes(s));
+      if(!known&&this.lookup(run.id+ids[0],now)){
+        const thread=await this.engine.t3.readThread(run.threadId).catch(()=>null);
+        known=nativeSessions(thread).some(s=>ids.includes(s));
+      }
+      if(!known)continue;
+      this.seen.set(run.id,Date.now());
+      const latest=this.engine.store.get('runs',run.id)||run;
+      // While T3 processes a Stop, do not let one more model step through.
+      const hold=latest.status==='interrupting'?{reason:latest.stopReason,until:null}:latest.hold;
+      return hold?{runId:run.id,threadId:run.threadId,title:run.projectName,projectId:null,accountId:run.accountId,reason:hold.reason,until:hold.until||null}:null;
+    }
+    return undefined;
+  }
+  lookup(key,now){
+    if(now-(this.missed.get(key)||0)<LOOKUP_MS)return false;
+    if(this.missed.size>500)this.missed.clear();
+    this.missed.set(key,now);return true;
+  }
+
+  async conversation(driver,ids,previous,now){
+    const engine=this.engine;
+    const limited=engine.accounts().filter(a=>driverOf(a)===driver).map(a=>{
+      const policy=engine.policy(a.id);
+      return policy.holdConversations&&{account:a,limit:conversationLimit(a,policy,now,previous?.accountId===a.id?previous:null)};
+    }).filter(x=>x?.limit);
+    if(!limited.length)return null;
+    const thread=await this.thread(ids,limited.flatMap(x=>x.account.instances.map(i=>i.id)),now);
+    if(!thread||(this.skipped.get(thread.threadId)||0)>now)return null;
+    const hit=limited.find(x=>x.account.instances.some(i=>i.id===thread.instanceId));
+    return hit?{threadId:thread.threadId,title:thread.title,projectId:thread.projectId,accountId:hit.account.id,reason:hit.limit.reason,until:hit.limit.until}:null;
+  }
+  // Only conversations T3 is running qualify: other uses of the same CLI home,
+  // such as scheduled quota pings and terminals, are never held.
+  async thread(ids,instances,now){
+    const t3=this.engine.t3,busy=()=>(t3.shell?.threads||[]).filter(t=>isBusy(t)&&instances.includes(t.modelSelection?.instanceId));
+    const known=ids.map(id=>this.sessions.get(id)).find(Boolean);
+    if(known){const t=busy().find(t=>t.id===known);if(t)return {threadId:t.id,title:t.title||'Conversation',projectId:t.projectId,instanceId:t.modelSelection.instanceId};}
+    if(!this.lookup(ids[0],now))return null;
+    await t3.readShell().catch(()=>null);
+    if(this.sessions.size>500)this.sessions.clear();
+    for(const t of busy()){
+      const detail=await t3.readThread(t.id).catch(()=>null);
+      for(const s of nativeSessions(detail))this.sessions.set(s,t.id);
+      if(nativeSessions(detail).some(s=>ids.includes(s)))return {threadId:t.id,title:t.title||'Conversation',projectId:t.projectId,instanceId:t.modelSelection.instanceId};
+    }
+    return null;
+  }
+}

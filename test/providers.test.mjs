@@ -72,3 +72,9 @@ test('Claude reset retry uses the Claude adapter, with the same durable intent',
   engine.refresh=async()=>{};store.put('settings',{id:'global',mode:'active',pollSeconds:60});
   try{await assert.rejects(()=>engine.consumeCredit('a','grant'));const intent=store.list('resets')[0];await engine.consumeCredit('a','grant',{intentId:intent.id});assert.equal(keys[0],keys[1]);assert.equal(store.list('resets').length,1);assert.equal(store.get('resets',intent.id).status,'completed');}finally{store.close();}
 });
+test('a Claude reading stays valid while T3 caches it',()=>{
+  const at=age=>new Date(now-age).toISOString(),a=(driver,age)=>({id:'a',driver,authStatus:'authenticated',checkedAt:at(age),session:{usedPercent:5,resetsAt:new Date(now+3600000).toISOString()},weekly:{usedPercent:5,resetsAt:new Date(now+86400000).toISOString()}});
+  assert.notEqual(plan(a('claudeAgent',400000),defaultPolicy(),null,now).code,'stale');
+  assert.equal(plan(a('claudeAgent',490000),defaultPolicy(),null,now).code,'stale');
+  assert.equal(plan(a('codex',190000),defaultPolicy(),null,now).code,'stale');
+});

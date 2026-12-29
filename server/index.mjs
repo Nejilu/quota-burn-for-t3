@@ -10,8 +10,9 @@ import { Store } from './store.mjs';
 import { T3Adapter } from './t3.mjs';
 import { Engine } from './engine.mjs';
 import { settingsSchema } from './schema.mjs';
-import { plan,isBusy } from './planner.mjs';
-import { DATA,ROOT } from './paths.mjs';
+import { plan,isBusy,activeStatuses } from './planner.mjs';
+import { hookToken } from './hook-token.mjs';
+import { DATA,ROOT,VERSION } from './paths.mjs';
 
 const access=await httpConfig(),{port,origin}=access;
 await mkdir(DATA,{recursive:true});
@@ -19,13 +20,19 @@ const lockPath=join(DATA,'service.lock'),nonce=randomUUID();
 async function lock(){try{const f=await open(lockPath,'wx');await f.writeFile(JSON.stringify({pid:process.pid,nonce}));await f.close();}catch(e){if(e.code!=='EEXIST')throw e;const previous=JSON.parse(await readFile(lockPath,'utf8'));try{if(process.env.QP_WATCHDOG_MODE==='external'){const h=await fetch(`http://127.0.0.1:${port}/healthz`,{signal:AbortSignal.timeout(1000)}).then(r=>r.json()).catch(()=>null);if(h?.service!=='quota-burn'||h.dataKey!==dataKey(DATA)){const missing=Error();missing.code='ESRCH';throw missing;}}else process.kill(previous.pid,0);throw new Error('Quota Burn is already running for this database.');}catch(error){if(error.code!=='ESRCH')throw error;}await unlink(lockPath);return lock();}}
 await lock();
 const store=new Store(join(DATA,'quota-pilot.sqlite')),t3=new T3Adapter(),engine=new Engine(store,t3,{requireWatchdog:process.env.QP_WATCHDOG_ENABLED!=='0'});
+const hooks=await hookToken(DATA);
 const browserSession=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex');
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon'};
 const json=(res,status,value,extra={})=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...extra});res.end(JSON.stringify(value));};
-async function body(req){if(!req.headers['content-type']?.startsWith('application/json'))throw new Error('JSON body required.');let b='';for await(const chunk of req){b+=chunk;if(Buffer.byteLength(b)>1000000)throw new Error('Request body too large.');}return b?JSON.parse(b):{};}
+async function body(req,limit=1000000){if(!req.headers['content-type']?.startsWith('application/json'))throw new Error('JSON body required.');let b='';for await(const chunk of req){b+=chunk;if(Buffer.byteLength(b)>limit)throw new Error('Request body too large.');}return b?JSON.parse(b):{};}
 const server=createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
-  if(req.url==='/healthz'&&req.method==='GET'){json(res,200,{service:'quota-burn',version:'0.2.0',dataKey:dataKey(DATA),schedulerAt:lastTickAt?new Date(lastTickAt).toISOString():null});return;}
+  if(req.url==='/healthz'&&req.method==='GET'){json(res,200,{service:'quota-burn',version:VERSION,dataKey:dataKey(DATA),schedulerAt:lastTickAt?new Date(lastTickAt).toISOString():null});return;}
+  // Agent hooks authenticate with their own token and never come from a browser.
+  if(req.url==='/hooks/gate'&&req.method==='POST'){
+    if(req.headers.origin||!hooks.authorized(req.headers.authorization)){json(res,403,{error:'Hook rejected.'});return;}
+    try{json(res,200,await engine.gate.decide(await body(req,4000)));}catch{json(res,400,{error:'Invalid hook request.'});}return;
+  }
   if(!access.hosts.has(req.headers.host)){json(res,403,{error:'Host rejected.'});return;}
   if(!access.authorized(req.headers.authorization)){json(res,401,{error:'Authentication required.'},{'WWW-Authenticate':'Basic realm="Quota Burn", charset="UTF-8"'});return;}
   const requestOrigin=req.headers.origin;if(requestOrigin&&!access.origins.has(requestOrigin)){json(res,403,{error:'Origin rejected.'});return;}
@@ -46,11 +53,11 @@ const server=createServer(async(req,res)=>{
         if(path==='/api/projects'&&req.method==='POST')return engine.saveProject(data);
         let m=path.match(/^\/api\/projects\/([^/]+)(?:\/(pause|resume|run|stop))?$/);
         if(m){const id=m[1],action=m[2];if(req.method==='PUT'&&!action)return engine.saveProject(data,id);
-          if(req.method==='DELETE'&&!action){if(engine.runs().some(r=>r.projectId===id&&['prepared','running','waiting-approval','waiting-input','interrupting','unknown'].includes(r.status)))throw new Error('Stop the current turn before deleting this goal.');store.remove('projects',id);return{ok:true};}
+          if(req.method==='DELETE'&&!action){if(engine.runs().some(r=>r.projectId===id&&activeStatuses.includes(r.status)))throw new Error('Stop the current turn before deleting this goal.');store.remove('projects',id);return{ok:true};}
           if(req.method==='POST'&&['pause','resume'].includes(action)){await engine.projectAction(id,action);return{ok:true};}
-          if(req.method==='POST'&&action==='stop'){await engine.projectAction(id,'pause');for(const r of engine.runs().filter(r=>r.projectId===id&&['running','waiting-approval','waiting-input'].includes(r.status))){const th=await t3.readThread(r.threadId);const ownLast=th.messages.filter(m=>m.role==='user').at(-1)?.id===r.messageId;if(isBusy(th)&&ownLast){await t3.interrupt(r.threadId,r.turnId);store.put('runs',{...r,status:'interrupting',stopReason:'Project stop requested.'});}}return{ok:true};}
+          if(req.method==='POST'&&action==='stop'){await engine.projectAction(id,'pause');for(const r of engine.runs().filter(r=>r.projectId===id&&['running','held','waiting-approval','waiting-input'].includes(r.status))){const th=await t3.readThread(r.threadId);const ownLast=th.messages.filter(m=>m.role==='user').at(-1)?.id===r.messageId;if(isBusy(th)&&ownLast){await t3.interrupt(r.threadId,r.turnId);store.put('runs',{...r,status:'interrupting',stopReason:'Project stop requested.'});}}return{ok:true};}
           if(req.method==='POST'&&action==='run'){
-            if(store.settings().mode==='paused')throw new Error('Leave global pause before starting a turn.');await engine.refresh();if(engine.runs().some(r=>['prepared','running','waiting-approval','waiting-input','interrupting','unknown'].includes(r.status)))throw new Error('A managed turn is already active.');const p=store.get('projects',id);if(!p)throw new Error('Goal not found.');const a=t3.accounts.find(a=>a.instances.some(i=>p.instanceIds.includes(i.id)));if(!a)throw new Error('Account not found.');const d=plan(a,{...engine.policy(a.id),enabled:true});if(['paused','auth','unknown','stale','reserve','session'].includes(d.code))throw new Error(d.reason);const shell=await t3.readShell();if(shell.threads.some(t=>isBusy(t)&&(t3.remote||a.instances.some(i=>i.id===t.modelSelection?.instanceId)||shell.projects.some(s=>s.id===t.projectId&&overlappingWorkspace(s.workspaceRoot,p.repositoryRoot)))))throw new Error('T3 is already working on this account or repository.');return engine.launch(p,a,null,{single:true});
+            if(store.settings().mode==='paused')throw new Error('Leave global pause before starting a turn.');await engine.refresh();if(engine.runs().some(r=>activeStatuses.includes(r.status)))throw new Error('A managed turn is already active.');const p=store.get('projects',id);if(!p)throw new Error('Goal not found.');const a=t3.accounts.find(a=>a.instances.some(i=>p.instanceIds.includes(i.id)));if(!a)throw new Error('Account not found.');const d=plan(a,{...engine.policy(a.id),enabled:true});if(['paused','auth','unknown','stale','reserve','session'].includes(d.code))throw new Error(d.reason);const shell=await t3.readShell();if(shell.threads.some(t=>isBusy(t)&&(t3.remote||a.instances.some(i=>i.id===t.modelSelection?.instanceId)||shell.projects.some(s=>s.id===t.projectId&&overlappingWorkspace(s.workspaceRoot,p.repositoryRoot)))))throw new Error('T3 is already working on this account or repository.');return engine.launch(p,a,null,{single:true});
           }
         }
         if(path==='/api/campaigns'&&req.method==='POST')return engine.saveCampaign(data);
@@ -58,6 +65,7 @@ const server=createServer(async(req,res)=>{
         if(m){const id=m[1];if(req.method==='PUT'&&!m[2])return engine.saveCampaign(data,id);if(req.method==='DELETE'&&!m[2]){engine.assertCampaignIdle(id);store.remove('campaigns',id);return{ok:true};}if(req.method==='POST'&&m[2]){const c=store.get('campaigns',id);if(!c)throw new Error('Campaign not found.');if(c.status==='completed'&&m[2]==='resume')throw new Error('Duplicate the completed campaign to start again with a new budget.');store.put('campaigns',{...c,status:m[2]==='pause'?'paused':'ready',enabled:m[2]==='resume'});return{ok:true};}}
         m=path.match(/^\/api\/accounts\/([^/]+)\/(policy|credits|reset)$/);
         if(m){if(m[2]==='policy'&&req.method==='PUT')return engine.setPolicy(m[1],data);if(m[2]==='credits'&&req.method==='POST')return engine.readCredits(m[1]);if(m[2]==='reset'&&req.method==='POST'){if(typeof data.creditId!=='string')throw new Error('Credit required.');return engine.consumeCredit(m[1],data.creditId,{intentId:data.intentId||null});}}
+        m=path.match(/^\/api\/holds\/([^/]+)\/release$/);if(m&&req.method==='POST'){engine.gate.release(decodeURIComponent(m[1]));return{ok:true};}
         m=path.match(/^\/api\/runs\/([^/]+)\/resolve$/);if(m&&req.method==='POST'){await engine.resolveRun(m[1]);return{ok:true};}
         if(path==='/api/t3-projects'&&req.method==='POST'){
           if(typeof data.title!=='string'||!data.title.trim()||typeof data.path!=='string')throw new Error('Name and folder required.');const root=await t3.validateFolder(data.path);const command={type:'project.create',commandId:randomUUID(),projectId:randomUUID(),title:data.title.trim().slice(0,100),workspaceRoot:root,createdAt:new Date().toISOString()};await t3.dispatch(command);await t3.readShell();return{ok:true};

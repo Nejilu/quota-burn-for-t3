@@ -1,0 +1,47 @@
+#!/usr/bin/env node
+// Runs before an agent's next step. Asks Quota Burn whether to wait.
+// Sends the conversation identifier only, never prompts, tool arguments or
+// transcripts. The agent continues when Quota Burn cannot be reached.
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { dirname,join,resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const POLL_MS=3000,FIRST_TIMEOUT_MS=3000,TIMEOUT_MS=10000;
+// If Quota Burn disappears during a hold, continue after the known reset.
+const LOST_MS=1800000,AFTER_RESET_MS=600000;
+
+export async function runHook(provider,input,config,{fetcher=fetch,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}={}) {
+  const url=new URL('/hooks/gate',config.url);
+  const session=provider==='antigravity'?input.conversationId:input.session_id;
+  const root=provider==='antigravity'?input.rootConversationId:undefined;
+  if(typeof session!=='string'||!session)return 'skipped';
+  const body=JSON.stringify({provider,session,root,id:randomUUID()});
+  let held=false,until=null,lostAt=null;
+  for(;;){
+    try{
+      const response=await fetcher(url,{method:'POST',redirect:'error',body,signal:AbortSignal.timeout(held?TIMEOUT_MS:FIRST_TIMEOUT_MS),
+        headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.token}`}});
+      if(!response.ok)throw Error('Unavailable');
+      const result=await response.json();
+      if(result.hold!==true)return held?'resumed':'allowed';
+      held=true;lostAt=null;until=Number.isFinite(Date.parse(result.until))?Date.parse(result.until):null;
+    }catch{
+      if(!held)return 'unreachable';
+      lostAt??=now();
+      if(now()-lostAt>LOST_MS&&(until===null||now()-until>AFTER_RESET_MS))return 'released';
+    }
+    await sleep(POLL_MS);
+  }
+}
+
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  const provider=process.argv[2];
+  try{
+    const config=JSON.parse(await readFile(join(dirname(fileURLToPath(import.meta.url)),'hook.json'),'utf8'));
+    let text='';for await(const chunk of process.stdin)text+=chunk;
+    await runHook(provider,JSON.parse(text),config);
+  }catch{/* A hook never adds text to the conversation, even on failure. */}
+  // Antigravity requires a JSON answer. An empty one keeps its normal permissions.
+  if(provider==='antigravity')process.stdout.write('{}\n');
+}

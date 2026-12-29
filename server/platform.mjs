@@ -1,4 +1,6 @@
 import { join, win32, posix } from 'node:path';
+import { existsSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 
 export function bundledBinary(root, kind, platform=process.platform, arch=process.arch) {
   if (!['win32','linux'].includes(platform) || !['x64','arm64'].includes(arch))
@@ -10,6 +12,17 @@ export function bundledBinary(root, kind, platform=process.platform, arch=proces
     return join(root,'node_modules','@openai',`codex-${platform}-${arch}`,'vendor',target,'bin',platform==='win32'?'codex.exe':'codex');
   }
   throw new Error('Unknown binary.');
+}
+
+// Older T3 packages include the executable. Newer ones download it to the user's
+// T3 folder on first start.
+export function t3Binary(root, {home=homedir(),platform=process.platform,arch=process.arch}={}) {
+  const bundled=bundledBinary(root,'t3',platform,arch);
+  if (existsSync(bundled)) return bundled;
+  const versions=join(home,'.t3','runtime','versions'),name=platform==='win32'?'t3.exe':'t3';
+  let found=[];try{found=readdirSync(versions).filter(v=>/^\d+\.\d+\.\d+/.test(v)&&existsSync(join(versions,v,name)));}catch{}
+  found.sort((a,b)=>b.localeCompare(a,'en',{numeric:true}));
+  return found.length?join(versions,found[0],name):bundled;
 }
 
 // A remote Windows path must not be resolved against the Linux container's cwd.

@@ -5,10 +5,10 @@ import {createHash,randomUUID} from 'node:crypto';
 import {Store} from './store.mjs';
 import {T3Adapter} from './t3.mjs';
 import {DATA} from './paths.mjs';
-import {userIntervened,isBusy} from './planner.mjs';
+import {userIntervened,isBusy,activeStatuses} from './planner.mjs';
 import {stopNativeRun,ownedNativeRuns} from './native-engine.mjs';
 
-const active=new Set(['prepared','running','waiting-approval','waiting-input','interrupting','unknown']);
+const active=new Set(activeStatuses);
 export const dataKey=path=>createHash('sha256').update(process.platform==='win32'?resolve(path).toLowerCase():resolve(path)).digest('hex').slice(0,20);
 export function guardNeeded(health,runs,now=Date.now()){
   if(!runs.some(r=>r.wireProtocol===2&&active.has(r.status)))return false;

@@ -18,6 +18,8 @@ export class Store {
   put(kind, data) { this.db.prepare('INSERT INTO records(kind,id,data) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data').run(kind,data.id,JSON.stringify(data)); return data; }
   remove(kind,id) { this.db.prepare('DELETE FROM records WHERE kind=? AND id=?').run(kind,id); }
   transaction(fn) { this.db.exec('BEGIN IMMEDIATE'); try { const r=fn();this.db.exec('COMMIT');return r; } catch(e){this.db.exec('ROLLBACK');throw e;} }
+  // T3 is the account catalog: forget identities it no longer reports.
+  keep(kind,ids) { const known=new Set(ids);for(const r of this.list(kind))if(!known.has(r.id))this.remove(kind,r.id); }
   log(kind,message,data={},level='info') { this.db.prepare('INSERT INTO events(at,level,kind,message,data) VALUES(?,?,?,?,?)').run(new Date().toISOString(),level,kind,message,JSON.stringify(data)); this.db.prepare('DELETE FROM events WHERE id < (SELECT COALESCE(MAX(id),0)-3000 FROM events)').run(); }
   events(limit=100) { return this.db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT ?').all(limit).map(r=>({...r,data:JSON.parse(r.data)})); }
   sample(account) { this.db.prepare('INSERT INTO samples(account,at,session,weekly,epoch) VALUES(?,?,?,?,?)').run(account.id,account.checkedAt,account.session?.usedPercent??null,account.weekly?.usedPercent??null,account.weekly?.resetsAt??null); this.db.prepare("DELETE FROM samples WHERE at < datetime('now','-30 days')").run(); }

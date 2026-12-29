@@ -23,6 +23,6 @@ export function normalizeV2Projection(p) {
   const pending = (p.runtimeRequests||[]).filter(r=>r.status==='pending');
   const base=normalizeV2ShellThread({...p.thread,status:active?.status||latest?.status||'idle',activeRunId:active?.id||null,latestRunId:latest?.id||null,
     pendingRuntimeRequest:pending[0]||null,goal:provider?.goal||null});
-  return {...base,messages:p.messages.map(m=>({...m,turnId:m.runId,nativeTurnId:m.nativeTurnId||(p.turnItems||[]).find(i=>i.messageId===m.id)?.providerTurnId})),runs:p.runs,providerTurns:p.providerTurns,nodes:p.nodes||[],activities:[],
+  return {...base,messages:p.messages.map(m=>({...m,turnId:m.runId,nativeTurnId:m.nativeTurnId||(p.turnItems||[]).find(i=>i.messageId===m.id)?.providerTurnId})),runs:p.runs,providerTurns:p.providerTurns,turnItems:p.turnItems||[],nodes:p.nodes||[],activities:[],
     runtimeRequests:pending,providerThreads:p.providerThreads,goal:provider?.goal||null,session:{...base.session,lastError:p.runs.find(r=>r.id===latest?.id)?.error||null}};
 }

@@ -1,11 +1,13 @@
 import { dirname, resolve, join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { bundledBinary } from './platform.mjs';
+import { bundledBinary,t3Binary } from './platform.mjs';
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+export const VERSION = JSON.parse(readFileSync(join(ROOT,'package.json'),'utf8')).version;
 export const DATA = resolve(process.env.QP_DATA_DIR || join(ROOT, '.runtime', 'pilot'));
 export const T3_HOME = resolve(process.env.QP_T3_HOME || join(ROOT, '.runtime', 't3'));
 export const T3_ORIGIN = process.env.QP_T3_ORIGIN || 'http://127.0.0.1:3773';
-export const T3_BINARY = process.env.QP_T3_BINARY || bundledBinary(ROOT,'t3');
+export const T3_BINARY = process.env.QP_T3_BINARY || t3Binary(ROOT);
 export const CODEX_BINARY = process.env.QP_CODEX_BINARY || bundledBinary(ROOT,'codex');
 export const CLAUDE_BINARY = process.env.QP_CLAUDE_BINARY || bundledBinary(ROOT,'claude');
 export const T3_TOKEN_FILE = process.env.QP_T3_TOKEN_FILE || '';

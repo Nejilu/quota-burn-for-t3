@@ -1,7 +1,8 @@
 import { overlappingWorkspace } from './platform.mjs';
 import { randomUUID } from 'node:crypto';
 import { isBusy, userIntervened, campaignEnd, plan, quotaWindowsValid } from './planner.mjs';
-import { extraQuotaBlock } from './providers.mjs';
+import { extraQuotaBlock,readingMaxAge,unstarted } from './providers.mjs';
+import { nativeSessions } from './gate.mjs';
 
 const iso=()=>new Date().toISOString();
 const workStates=new Set(['queued','preparing','starting','running','waiting']);
@@ -9,6 +10,10 @@ const finishedStates=new Set(['completed','interrupted','failed','cancelled','li
 // Small internal backoff after a managed run ends; quota resets still control
 // eligibility independently. Never inserted between native goal phases.
 export const RUN_RETRY_DELAY_MS=10000;
+// Time for the current model response to reach the next hook before using Stop.
+export const HOLD_GRACE_MS=180000;
+export const HOLD_TOOL_GRACE_MS=1800000;
+const toolItems=new Set(['command_execution','file_change','file_search','web_search','dynamic_tool']);
 // T3 trims the command argument when persisting native goals. Keep the outgoing
 // text untouched and normalize only comparisons used for ownership and resume.
 const sameGoal=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.trim()===b.trim();
@@ -36,9 +41,11 @@ export async function launchV2(project,account,campaign,{single=false}={}) {
   const objective=project.goal;
   const resumes=native&&thread?.goal&&sameGoal(thread.goal.objective,objective)&&thread.goal.status!=='complete';
   // Claude retains its native goal across Stop and resumes on the next message.
-  const text=native?(resumes?(instance.driver==='codex'?'/goal resume':'Continue.'):`/goal ${objective}`):project.goal;
+  // Antigravity keeps its goal after Stop, but T3 then stops reporting it.
+  const stopped=native&&instance.driver==='antigravity'&&thread&&!thread.goal&&project.stoppedGoals?.[instance.id]===threadId&&sameGoal(project.nativeObjectives?.[instance.id],objective);
+  const text=native?(resumes||stopped?(instance.driver==='codex'?'/goal resume':'Continue.'):`/goal ${objective}`):project.goal;
   threadId ||= randomUUID();
-  const run={id:randomUUID(),wireProtocol:2,native,projectId:project.id,projectName:project.name,accountId:account.id,instanceId:instance.id,
+  const run={id:randomUUID(),wireProtocol:2,native,projectId:project.id,projectName:project.name,accountId:account.id,instanceId:instance.id,driver:instance.driver,
     campaignId:campaign?.id||null,threadId,messageId:randomUUID(),commandId:randomUUID(),createCommandId:randomUUID(),
     status:'prepared',startedAt:iso(),baselineUserIds:(thread?.messages||[]).filter(m=>m.role==='user').map(m=>m.id),single,
     model:project.model,maxMinutes:project.maxMinutes,nativeTurnIds:[],countedTurns:0,objective:native?objective:null};
@@ -46,7 +53,7 @@ export async function launchV2(project,account,campaign,{single=false}={}) {
   run.command={type:'message.dispatch',commandId:run.commandId,threadId,messageId:run.messageId,text,attachments:[],modelSelection,dispatchMode:{type:'start_immediately'}};
   this.store.put('runs',run);
   if(!single){project.bindings={...project.bindings,[instance.id]:threadId};project.lastSentMessages={...project.lastSentMessages,[instance.id]:run.messageId};
-    if(native)project.nativeObjectives={...project.nativeObjectives,[instance.id]:objective};this.store.put('projects',project);}
+    if(native){project.nativeObjectives={...project.nativeObjectives,[instance.id]:objective};if(project.stoppedGoals){const {[instance.id]:_,...rest}=project.stoppedGoals;project.stoppedGoals=rest;}}this.store.put('projects',project);}
   try{
     if(!thread)await this.t3.dispatch({type:'thread.create',commandId:run.createCommandId,threadId,projectId:project.t3ProjectId,title:`QP · ${project.name}`,modelSelection,runtimeMode:project.runtimeMode,interactionMode:'default',branch:null,worktreePath:null});
     else{
@@ -80,11 +87,34 @@ export function ownedNativeRuns(thread,run){
 }
 
 function finish(engine,run,p,status,reason){
-  run.status=status;run.endedAt=iso();
+  run.status=status;run.endedAt=iso();run.hold=null;
+  if(run.native&&run.driver==='antigravity'&&status==='interrupted')p.stoppedGoals={...p.stoppedGoals,[run.instanceId]:run.threadId};
   p.nextEligibleAt=new Date(Date.now()+RUN_RETRY_DELAY_MS).toISOString();
   if(reason){p.state=reason.state;p.reason=reason.text;}
   engine.store.put('runs',run);engine.store.put('projects',p);
   engine.store.log('turn',`${run.native?'Native goal':'Turn'} ${status}: ${p.name}`,{runId:run.id,projectId:p.id});
+}
+
+function holdUntil(a,reserves,{stale,limit}){
+  if(stale||!limit||!a?.session||100-a.session.usedPercent>reserves.sessionReserve)return null;
+  return a.session.resetsAt||null;
+}
+
+// Suspend through the agent's hook when it answers, and use Stop otherwise.
+// Returns the visible status while the run is suspended or about to be.
+function holdRun(engine,run,p,thread,owned,hold){
+  const seen=engine.gate?.lastSeen(run.id)||0;if(seen)run.hookSeenAt=new Date(seen).toISOString();
+  const held=!!hold&&!!engine.gate?.holding(run.id);
+  if(held&&!run.heldSince){run.heldSince=iso();engine.store.log('hold',`On hold: ${p.name}`,{runId:run.id,projectId:p.id});}
+  if(!held&&run.heldSince){run.heldMs=(run.heldMs||0)+Date.now()-Date.parse(run.heldSince);run.heldSince=null;engine.store.log('hold',`Resumed: ${p.name}`,{runId:run.id,projectId:p.id});}
+  if(!hold||!run.hookSeenAt){run.hold=null;return null;}
+  run.hold={...hold,since:run.hold?.since||iso()};
+  if(held){run.hold.since=iso();return 'held';}
+  const waited=Date.now()-Date.parse(run.hold.since);
+  const tool=thread.turnItems?.some(i=>owned.has(i.runId)&&toolItems.has(i.type)&&['pending','running','waiting'].includes(i.status));
+  // Nothing is consumed while a tool runs or T3 waits for the user.
+  if(waited<(tool||thread.hasPendingApprovals||thread.hasPendingUserInput?HOLD_TOOL_GRACE_MS:HOLD_GRACE_MS))return thread.hasPendingApprovals?'waiting-approval':thread.hasPendingUserInput?'waiting-input':'running';
+  run.hold=null;return null;
 }
 
 export async function pollNativeRun(run) {
@@ -106,15 +136,20 @@ export async function pollNativeRun(run) {
   const ids=[...new Set([...(run.nativeTurnIds||[]),...turns.map(t=>t.id)])];
   p.turns=(p.turns||0)+Math.max(0,ids.length-(run.countedTurns||0));run.nativeTurnIds=ids;run.countedTurns=ids.length;
   run.output=thread.messages.filter(m=>m.role==='assistant'&&owned.has(m.runId)).map(m=>m.text).join('\n').slice(-6000);
-  run.goal=thread.goal;
+  run.goal=thread.goal;run.nativeSessions=nativeSessions(thread);
   const a=this.accounts().find(a=>a.id===run.accountId),policy=this.policy(run.accountId);
   const c=run.campaignId?this.store.get('campaigns',run.campaignId):null;
   const reserves={weeklyReserve:c?.weeklyReserve??policy.weeklyReserve,sessionReserve:c?.sessionReserve??policy.sessionReserve};
   const latestNative=[...turns].sort((a,b)=>Date.parse(b.startedAt)-Date.parse(a.startedAt))[0];
-  const expired=run.maxMinutes>0&&Date.now()-Date.parse(latestNative?.startedAt||run.startedAt)>run.maxMinutes*60000;
-  const stale=!a||!a.checkedAt||!Number.isFinite(Date.parse(a.checkedAt))||Date.now()-Date.parse(a.checkedAt)>300000;
-  const invalidQuota=a&&(!quotaWindowsValid(a)||['auth','unknown'].includes(plan(a,policy,c).code)||Date.parse(a.checkedAt)>Date.now()+60000||[a.session,a.weekly].some(w=>!Number.isFinite(Date.parse(w?.resetsAt))||Date.parse(w.resetsAt)<=Date.now()));
-  const limit=a&&(invalidQuota||extraQuotaBlock(a,reserves)||a.unavailable||!a.weekly||!a.session||100-a.weekly.usedPercent<=reserves.weeklyReserve||100-a.session.usedPercent<=reserves.sessionReserve);
+  if(run.holdTurn!==latestNative?.id){run.holdTurn=latestNative?.id;run.heldMs=0;}
+  const heldMs=(run.heldMs||0)+(run.heldSince?Date.now()-Date.parse(run.heldSince):0);
+  const expired=run.maxMinutes>0&&Date.now()-Date.parse(latestNative?.startedAt||run.startedAt)-heldMs>run.maxMinutes*60000;
+  const stale=!a||!a.checkedAt||!Number.isFinite(Date.parse(a.checkedAt))||Date.now()-Date.parse(a.checkedAt)>readingMaxAge(a,300000);
+  const invalidQuota=a&&(!quotaWindowsValid(a)||['auth','unknown'].includes(plan(a,policy,c).code)||Date.parse(a.checkedAt)>Date.now()+60000||[a.session,a.weekly].some(w=>w&&!unstarted(w)&&(!Number.isFinite(Date.parse(w.resetsAt))||Date.parse(w.resetsAt)<=Date.now())));
+  const limit=a&&(invalidQuota||extraQuotaBlock(a,reserves)||a.unavailable||!a.weekly||100-a.weekly.usedPercent<=reserves.weeklyReserve||a.session&&100-a.session.usedPercent<=reserves.sessionReserve);
+  // The weekly budget ends the work. Other limits only suspend it.
+  const extra=a&&extraQuotaBlock(a,reserves);
+  const spent=a?.weekly&&100-a.weekly.usedPercent<=reserves.weeklyReserve||extra?.code==='reserve'&&extra.kind!=='session'||a&&plan(a,policy,c).code==='auth';
   const campaignStopped=run.campaignId&&(!c||!c.enabled||['paused','completed'].includes(c.status)||(campaignEnd(c)&&Date.parse(campaignEnd(c))<=Date.now())||(c.maxPoints!=null&&(c.consumedPoints||0)>=c.maxPoints));
   const summaries=turns.filter(t=>t.status==='completed').map(t=>thread.messages.filter(m=>m.role==='assistant'&&m.nativeTurnId===t.id).map(m=>m.text).join(' ').replace(/\s+/g,' ').trim()).filter(Boolean).slice(-3);
   const repeated=summaries.length===3&&summaries.every(x=>x===summaries[0]);
@@ -127,10 +162,13 @@ export async function pollNativeRun(run) {
   const guardAbsent=this.requireWatchdog&&(!guard||!Number.isFinite(Date.parse(guard.checkedAt))||Date.now()-Date.parse(guard.checkedAt)>15000);
   const unsafeRecovery=this.t3.rawConfig?.settings?.autoResumeLimitedThreads===true;
   let reason=run.stopReason;
-  if(!reason){reason=repeated?'Three identical native summaries: check progress.':prohibited?'Managed work paused.':guardAbsent?'Quota Burn watchdog unavailable.':unsafeRecovery?'Disable automatic usage-limit recovery in T3.':expired?'Maximum native turn duration reached.':stale?'Quotas have been unavailable for more than five minutes.':campaignStopped?(c?.reason||'Campaign stopped.'):limit?(a?.unavailable||'Quota reserve reached.'):turnsLimited?'Native turn limit reached.':otherWork?'Manual work takes priority.':null;}
+  if(!reason){reason=repeated?'Three identical native summaries: check progress.':prohibited?'Managed work paused.':guardAbsent?'Quota Burn watchdog unavailable.':unsafeRecovery?'Disable automatic usage-limit recovery in T3.':expired?'Maximum native turn duration reached.':stale?'Quotas have been unavailable for too long.':campaignStopped?(c?.reason||'Campaign stopped.'):limit?(a?.unavailable||'Quota reserve reached.'):turnsLimited?'Native turn limit reached.':otherWork?'Manual work takes priority.':null;}
   // Never infer completion from the end of one phase: native goals own their lifecycle.
   const working=workStates.has(current.status)||!finishedStates.has(current.status);
   const goalWorking=run.native&&thread.goal?.status==='active'&&working;
+  const mustStop=run.stopReason||repeated||prohibited||guardAbsent||unsafeRecovery||expired||campaignStopped||turnsLimited||spent;
+  const holding=working&&holdRun(this,run,p,thread,owned,!mustStop&&reason?{reason,until:holdUntil(a,reserves,{stale,limit})}:null);
+  if(holding){run.status=holding;this.store.put('runs',run);this.store.put('projects',p);return;}
   if((working||goalWorking)&&reason){
     this.store.put('projects',p);
     if(expired||turnsLimited||repeated){p.state=repeated?'blocked':'paused';p.reason=reason;this.store.put('projects',p);}
@@ -147,8 +185,11 @@ export async function pollNativeRun(run) {
   if(reason){finish(this,run,p,'interrupted',expired||turnsLimited||repeated?{state:repeated?'blocked':'paused',text:reason}:null);return;}
   if(thread.goal?.status==='usage_limited'){finish(this,run,p,'interrupted',null);p.nextEligibleAt=a?.session?.resetsAt||new Date(Date.now()+300000).toISOString();this.store.put('projects',p);return;}
   if(current.status==='interrupted'&&run.native&&thread.goal?.status==='active'){finish(this,run,p,'interrupted',null);return;}
+  if(current.status==='limited'&&thread.goal?.status!=='complete'){finish(this,run,p,'interrupted',null);p.nextEligibleAt=a?.session?.resetsAt||new Date(Date.now()+300000).toISOString();this.store.put('projects',p);return;}
   if(current.status==='failed'){run.error='T3 run failed.';finish(this,run,p,'error',{state:'blocked',text:run.error});return;}
   if(!run.native){finish(this,run,p,'completed',{state:'completed',text:'Single turn completed.'});return;}
+  // Antigravity works until its goal is met, then T3 removes the goal.
+  if(run.driver==='antigravity'&&!thread.goal){finish(this,run,p,current.status==='completed'?'completed':'interrupted',current.status==='completed'?{state:'completed',text:'Native goal completed.'}:{state:'paused',text:'Turn interrupted in T3.'});return;}
   switch(thread.goal?.status){
     case 'complete':finish(this,run,p,'completed',{state:'completed',text:'Native goal completed.'});break;
     case 'blocked':finish(this,run,p,'completed',{state:'blocked',text:thread.goal.lastCheck||'Native goal blocked.'});break;
