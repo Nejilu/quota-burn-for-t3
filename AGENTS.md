@@ -35,9 +35,10 @@ Read README.md, docs/DEVELOPMENT.md and docs/PORTABILITY.md first.
 - CI smoke checks must use disposable data without subscription login, inference
   or reset redemption. Preserve the real Windows installation during testing.
 
-- Supported providers: Codex and Claude Code. Protocol 2 uses native goals; protocol 1
+- Supported providers: Codex, Claude Code and Antigravity (Gemini windows and models
+  only). Protocol 2 uses native goals; protocol 1
   retains the legacy adapter. Accept newer releases with the same wire contract. Keep budgets
-  namespaced by provider and use the matching credit adapter. Defaults (16/13)
+  namespaced by provider and use the matching credit adapter. Defaults (16/13/16)
   are estimates, not guarantees. Preserve saved per-account policies.
 - Enforce additional Claude quota windows conservatively. Unsupported/missing
   subscription windows must never cause inference or paid-usage fallback.
@@ -46,6 +47,15 @@ Read README.md, docs/DEVELOPMENT.md and docs/PORTABILITY.md first.
 
 - Keep UI copy functional and concise: no slogans, promotional headings, or
   redundant subtitles. Keep hints only for non-obvious field behavior.
+
+- Hooks suspend turns; Stop is the fallback. Keep the fail-open behavior: an
+  unreachable service, an unknown session or a session outside T3 never waits.
+  Hold Claude and Antigravity before a tool only, because T3 ends their turns when
+  the model stays silent. Never approve Codex hooks for the user or write its trust data.
+- Holding the user's own conversations stays opt-in per account.
+- Hooks send conversation identifiers only. Keep `hooks/` free of dependencies.
+- Antigravity: one managed task at a time and no automatic retry after an error.
+  Never call Google directly or read its credentials.
 
 - Native work requires the independent watchdog in normal service use. Preserve
   native run/message ownership and durable Stop IDs; never steer a goal command

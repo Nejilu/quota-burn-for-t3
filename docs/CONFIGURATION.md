@@ -3,19 +3,20 @@
 ## Accounts and connection
 
 Quota Burn discovers enabled provider instances through T3, locally or remotely. Instances with
-the same account identity are grouped within their provider. Codex and Claude
-budgets remain separate. Other clients using the same subscription consume the
+the same account identity are grouped within their provider. Each provider keeps
+its own budget. Other clients using the same subscription consume the
 same quota, including clients on another machine.
 
-Quota-driven work requires authenticated accounts with fresh **session and weekly**
-windows. Missing or unsupported windows block starts. A provider being visible in
+Quota-driven work requires an authenticated account with a fresh **weekly** window.
+A session window is used when the plan has one. A window that no request has
+opened yet counts as unused. Missing or invalid values block starts. A provider being visible in
 T3 does not establish that its subscription quotas are available.
 
 Models, effort options and permissions come from T3's provider catalog. Save
 separate goals for different providers. Only one goal is selected globally; there
 is no priority queue or fallback to another saved goal when it finishes.
 
-### Claude Code (experimental)
+### Claude Code
 
 1. Enable the default Claude instance in T3. If T3 cannot locate Claude, configure
    its binary path to the local `node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe`.
@@ -31,8 +32,54 @@ your subscription when that variable is present. See
 
 Additional Claude quota windows reported by T3 are enforced conservatively,
 including model-specific weekly limits even when another model is selected.
-This may delay work unnecessarily. Real Claude turns and credit redemptions
-have not been validated; see [Validation](../VALIDATION.md).
+This may delay work unnecessarily.
+
+### Antigravity
+
+1. In T3, open **Settings → Providers**, add Antigravity, install it and sign in
+   with Google. Allow usage access so that T3 can read the quotas.
+2. Refresh Quota Burn and check the Gemini windows.
+
+T3 reads the quotas with Antigravity's own command. Quota Burn uses T3 only: it
+does not read Google credentials or call Google. Only Gemini windows and models
+are used. Antigravity has no reset credits.
+
+T3 clears an Antigravity goal when its turn is stopped. After a Stop, Quota Burn
+sends a minimal `Continue.` in the same conversation.
+
+## Hooks
+
+A hook is a command that the agent runs before its next step. Quota Burn's hook
+asks the local service whether to wait. It sends the conversation identifier only:
+no prompt, tool argument or transcript.
+
+| Agent | Hook | Installed in |
+| --- | --- | --- |
+| Codex | `PreModelRequest` | `hooks.json` in the Codex home |
+| Claude Code | `PreToolUse` | `settings.json` in the Claude home |
+| Antigravity | `PreToolUse` | `config/hooks.json` in T3's private profile |
+
+`npm run hooks:install` adds them for the default homes. Repeat `-- --codex <home>`,
+`--claude <home>` or `--t3 <home>` for others; `--check` lists the changes without
+writing. The first change to a file keeps a `.before-quota-burn` copy. Codex runs a
+new or changed hook only after you approve it in `/hooks`. T3 creates the
+Antigravity profile when you add the provider, so install the hooks afterwards.
+
+**Managed goals.** The session reserve, a stale or unreadable quota and other
+manual work hold the turn. The weekly reserve, a pause, a campaign end and safety
+checks still use Stop. If no hook has answered during a run, Quota Burn uses Stop
+immediately. If the hook has answered but the turn does not reach it, Stop follows
+after 3 minutes, or 30 minutes while a tool runs or T3 waits for you. Time on hold
+does not count toward the goal's duration limit.
+
+**Your own conversations.** Enable **Hold my T3 conversations at the limit** in the
+account policy, with the session and weekly percentages to keep. An unknown quota
+never holds them. **Resume now** releases a conversation until the next window.
+Claude and Antigravity can only wait before a tool, so an answer without tools
+finishes normally.
+
+If Quota Burn is unreachable, agents continue normally. A turn already on hold
+waits up to 30 minutes, and at least 10 minutes past the known reset.
 
 ## Automatic decision loop
 
@@ -56,7 +103,8 @@ every 60 seconds by default (configurable from 30 to 600). For each decision:
    budget. Subtract **Start ahead of deadline** from that start. If capacity is
    already insufficient, start as soon as the other checks allow.
 6. While work runs, monitor reserves, campaign limits, goal state and freshness.
-   At the session reserve, request Stop and wait for fresh quota after reset.
+   At the session reserve, hold the turn (or Stop it without a hook) until a fresh
+   quota after the reset.
    At the weekly reserve, stop until the next eligible budget or reset.
 
 Future session boundaries are projections based on the reported session duration;
@@ -65,11 +113,12 @@ using new readings. It does not learn a usage rate automatically.
 
 **Time to use one full window** estimates consumption speed. **Start ahead of
 deadline** adds scheduling margin; it is not an execution time limit. Both default
-to 60 minutes. The 16/13 weekly-point defaults are initial estimates to calibrate
+to 60 minutes. The weekly-point defaults are initial estimates to calibrate
 per account, not fixed subscription ratios.
 
-New starts require readings less than three minutes old. Running work is stopped
-after five minutes without fresh quota data; explicit provider unavailability or
+New starts require readings less than three minutes old. Running work is suspended
+after five minutes without fresh quota data. T3 keeps a Claude reading for five
+minutes, so both limits are five minutes longer for Claude; explicit provider unavailability or
 invalid windows can stop it sooner. Quota reporting and Stop latency mean reserves
 are monitored targets, not exact spending guarantees.
 
@@ -81,7 +130,7 @@ continue their own phases; Quota Burn does not send a prompt after every phase.
 
 To stop managed work, the adapter sends T3 **`run.interrupt` with `holdQueue: true`**
 for the owned run. Pausing goal metadata alone is insufficient. Codex resumes
-through T3's native `/goal resume` handling; Claude currently uses a minimal
+through T3's native `/goal resume` handling; Claude and Antigravity use a minimal
 `Continue.` follow-up in the same goal conversation.
 
 Activating a different goal pauses the previous selection and requests Stop before
@@ -128,7 +177,7 @@ public API. Neither provider's real redemption path has been validated end to en
 | --- | --- |
 | T3 asks for a pairing token | Run `Start-T3.cmd` or `npm.cmd run t3:open` for a fresh pairing link. |
 | Account visible, no automatic work | Verify login, both quota windows, freshness, global mode, account policy and an active goal. Read the decision log. |
-| Codex Pro has only weekly quota | Current scheduler cannot handle this account shape. |
+| A turn is stopped instead of held | Install the hooks. For Codex, approve the hook in `/hooks`. Restart the conversation if its agent was already running. |
 | Goal waits for approval | Open its conversation in T3 and respond there. |
 | Work does not resume after reset | Refresh quotas; check T3 occupancy, account reserve and the selected goal. |
 | Port already in use | Use the existing instance or free the port; do not run two checkouts against the same data. |

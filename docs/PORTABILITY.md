@@ -75,6 +75,20 @@ account identifiers may differ between local credential discovery and remote T3
 metadata. Re-select the account/model if required. Local defaults retain existing
 account policies and database paths.
 
+### Hooks on the T3 host
+
+Hooks run beside the agents, so install them on the **T3 host**. Copy the `hooks/`
+folder and the `hook-token` file from Quota Burn's data directory, then run as the
+T3 user:
+
+```sh
+node hooks/install.mjs --dir ~/.quota-burn --url http://quota-burn-private:4317 --token-file /private/hook-token
+```
+
+The URL must be reachable from the agents over a private network. The token only
+allows a hook to ask whether its own conversation must wait. `--codex`, `--claude`
+and `--t3` select other homes; `--check` and `--remove` are also available.
+
 ## Docker Compose
 
 Prerequisite: an existing T3 server reachable from Docker on a private address.
@@ -162,4 +176,4 @@ Claude uses its existing file-based credentials and account metadata.
 Native co-located Windows/Linux installs retain these bridges. Do not enable
 local provider access merely to make a button available without supplying the
 required files and binaries. There is no fallback to an API key or paid usage.
-Real credit redemption remains unvalidated for both providers.
+Real credit redemption remains unvalidated. Antigravity has no reset credits.

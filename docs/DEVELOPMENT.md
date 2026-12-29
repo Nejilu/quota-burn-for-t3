@@ -34,12 +34,14 @@ run real model or reset tests without authorization for that specific operation.
 | `server/engine.mjs` | Policies, campaigns and scheduling |
 | `server/native-engine.mjs` | Native goal ownership, monitoring, Stop and resume |
 | `server/t3.mjs`, `server/t3-compat.mjs` | T3 connection, protocol negotiation and normalization |
+| `server/gate.mjs`, `server/hook-token.mjs` | Decide which conversations wait, and authenticate hooks |
 | `server/providers.mjs` | Provider defaults and extra quota windows |
 | `server/codex.mjs`, `server/claude.mjs` | Quota/reset integrations |
 | `server/store.mjs` | SQLite persistence |
 | `server/index.mjs` | Local HTTP API and frontend serving |
 | `server/watchdog.mjs` | Independent supervision of native work |
 | `server/platform.mjs`, `server/http-config.mjs` | Platform paths, hosted authentication and origin policy |
+| `hooks/` | Self-contained hook client and installer, copied to the T3 host |
 | `src/main.tsx`, `src/*.css` | React UI and themes |
 | `scripts/` | Windows/Linux process management, pairing, credentials and smoke checks |
 
@@ -53,7 +55,7 @@ unreachable T3 or changed ownership can delay or prevent acknowledgement.
 
 | Location | Contents |
 | --- | --- |
-| `.runtime/pilot/` | Quota Burn SQLite database and locks |
+| `.runtime/pilot/` | Quota Burn SQLite database, locks, hook token and installed hook client |
 | `.runtime/t3/` | Local T3 configuration and conversations |
 | `.runtime/*.log` | Private service logs |
 | Codex home (`CODEX_HOME` or the user's `.codex`) | Existing Codex authentication |
@@ -91,8 +93,8 @@ enforcement, remote folders, persistence and watchdog survival after worker loss
 
 ## Dependencies and updates
 
-Use `npm.cmd ci` for the versions recorded in `package-lock.json`. The current
-validated combination is T3 0.1.0, Codex CLI 0.162.1 and Claude Code 2.1.301.
+Use `npm.cmd ci` for the versions recorded in `package-lock.json`. See
+[Validation](../VALIDATION.md) for the versions tested.
 The T3 dependency tracks `latest`, but installing from the lockfile is reproducible.
 No periodic software updater is installed by this project.
 

@@ -13,10 +13,13 @@ T3 server. See [Linux and containers](docs/PORTABILITY.md) for installation.
 
 | Account | Status |
 | --- | --- |
-| Codex with ChatGPT Plus | Primary target; local connection and native goal tested. |
-| Codex with ChatGPT Pro | Not supported when only the weekly quota is reported. The scheduler currently requires both session and weekly windows. |
-| Claude Code with Claude Pro / Max | Experimental. Quota mapping and scheduling have simulated tests; real execution and reset credits have not been validated end to end. Expect bugs. |
+| Codex with ChatGPT Plus | Session and weekly quotas, native goals. |
+| Codex plans that report only a weekly quota | Supported by the scheduler; simulated tests only. |
+| Claude Code with Claude Pro / Max | Session and weekly quotas, native goals. |
+| Antigravity with a Google account | Gemini quotas and Gemini models only. Claude and GPT models offered by Antigravity are ignored. |
 | API keys and other usage-based accounts | Not supported as subscription budgets. No paid-usage fallback. |
+
+[Validation](VALIDATION.md) lists what was tested with real accounts.
 
 As of **16 October 2026**, OpenAI lists no five-hour limit for Codex Pro;
 Claude Pro/Max has session and weekly limits. Plan rules can change: check the
@@ -24,8 +27,8 @@ actual windows reported by T3 and the official
 [Codex pricing](https://developers.openai.com/codex/pricing/) and
 [Claude subscription documentation](https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-or-max-plan).
 
-The defaults of **16 weekly points per Codex window** and **13 per Claude window**
-are adjustable estimates, not provider guarantees. There is no verified universal
+The defaults of **16 weekly points per Codex or Antigravity window** and **13 per
+Claude window** are adjustable estimates, not provider guarantees. There is no verified universal
 13% ratio for Claude.
 
 ## Install on Windows
@@ -101,6 +104,28 @@ one entry; new goals use its main profile rather than an integration-specific on
 Approvals and model output remain in T3. Default permissions require approval.
 Claude setup and troubleshooting are in [Configuration](docs/CONFIGURATION.md).
 
+## Hold turns at a limit
+
+Quota Burn can suspend a turn in place and let it continue after the reset. This
+uses each agent's own hooks. Without them, it uses T3's Stop and resumes later.
+
+```powershell
+npm.cmd run hooks:install
+```
+
+This adds one hook to Codex, Claude Code and T3's Antigravity profiles, and keeps
+your other settings. Codex asks you to approve a new hook: run `codex`, then
+`/hooks`. Remove them with `npm.cmd run hooks:install -- --remove`.
+
+| Limit | Managed goal | Your own T3 conversations |
+| --- | --- | --- |
+| Session quota | Held | Held if enabled for the account |
+| Weekly quota | Stopped, then replanned | Held if enabled for the account |
+
+Holding your own conversations is off by default. Enable it in the account policy;
+**Resume now** releases one conversation. Sessions outside T3 are never held. See
+[Hooks](docs/CONFIGURATION.md#hooks) for details and a separate T3 server.
+
 ## Scheduling
 
 | Mode | Behavior |
@@ -155,11 +180,10 @@ npm.cmd test
 npm.cmd run build
 ```
 
-The lockfile currently records T3 **0.1.0**, Codex CLI **0.162.1**, and Claude Code
-**2.1.301**. Compatibility is checked by protocol and capabilities, without an
+The lockfile records the T3, Codex CLI and Claude Code versions. Compatibility is checked by protocol and capabilities, without an
 exact-version allowlist. Breaking upstream API changes can still require updates.
 
 - [Development, local data and backups](docs/DEVELOPMENT.md)
 - [Validation status and untested paths](VALIDATION.md)
 
-MIT licensed. Independent project; not affiliated with T3 Code, OpenAI or Anthropic.
+MIT licensed. Independent project; not affiliated with T3 Code, OpenAI, Anthropic or Google.
