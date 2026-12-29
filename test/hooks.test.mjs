@@ -8,6 +8,7 @@ import {conversationLimit} from '../server/gate.mjs';
 import {HOLD_GRACE_MS,HOLD_TOOL_GRACE_MS} from '../server/native-engine.mjs';
 import {T3Adapter} from '../server/t3.mjs';
 import {plan} from '../server/planner.mjs';
+import {afterReset} from '../server/providers.mjs';
 import {defaultPolicy} from '../server/schema.mjs';
 import {t3Binary,bundledBinary} from '../server/platform.mjs';
 import {runHook} from '../hooks/hook.mjs';
@@ -81,6 +82,26 @@ test('stale quotas hold the turn until a fresh reading',async()=>{
   }finally{f.close();}
 });
 
+test('a session that ended releases the turn while the provider repeats its old reading',async()=>{
+  const f=fixture('claudeAgent'),reset=ms=>{f.a.session.resetsAt=new Date(Date.now()-ms).toISOString();f.a.checkedAt=new Date().toISOString();};try{
+    await f.launch();await f.engine.pollRuns();await ask(f,'claudeAgent');f.a.session.usedPercent=96;await f.engine.pollRuns();
+    assert.equal((await ask(f,'claudeAgent')).hold,true);
+    reset(30000);await f.engine.pollRuns();assert.equal((await ask(f,'claudeAgent')).hold,true);
+    reset(3700000);await f.engine.pollRuns();assert.equal((await ask(f,'claudeAgent')).hold,true);
+    reset(90000);await f.engine.pollRuns();assert.equal((await ask(f,'claudeAgent')).hold,false);
+    await f.engine.pollRuns();assert.equal(f.engine.runs()[0].status,'running');assert.equal(f.engine.snapshot().accounts[0].session.usedPercent,0);
+    assert.equal(interrupts(f),0);assert.equal(messages(f).length,1);assert.equal(f.a.session.usedPercent,96);
+  }finally{f.close();}
+});
+
+test('a goal can start after a session reset, but never on an ended week',()=>{
+  const now=Date.now(),at=ms=>new Date(now+ms).toISOString(),campaign={id:'c',mode:'immediate',enabled:true,status:'ready',accountIds:['a'],weeklyReserve:0,sessionReserve:0};
+  const a={id:'a',driver:'claudeAgent',authStatus:'authenticated',checkedAt:at(0),session:{usedPercent:100,resetsAt:at(-90000),windowDurationMins:300},weekly:{usedPercent:5,resetsAt:at(86400000)}};
+  assert.equal(plan(a,defaultPolicy(),campaign,now).code,'stale');assert.equal(plan(afterReset(a,now),defaultPolicy(),campaign,now).shouldRun,true);
+  assert.equal(plan(afterReset({...a,weekly:{usedPercent:5,resetsAt:at(-90000)}},now),defaultPolicy(),campaign,now).code,'stale');
+  for(const session of [null,undefined,{usedPercent:0,resetsAt:null},{usedPercent:50,resetsAt:'invalid'}])assert.equal(afterReset({session},now).session,session);
+});
+
 test('Antigravity resumes with a short message after Stop and completes when T3 removes its goal',async()=>{
   const f=fixture('antigravity');try{
     await f.launch();assert.equal(messages(f)[0].text,'/goal Complete the useful work');
@@ -134,6 +155,8 @@ test('personal holds need a known limit and end after an unread reset',()=>{
   assert.equal(conversationLimit(a(100,50,{unavailable:'x'}),policy,now,held),held);
   assert.equal(conversationLimit(a(100,50,{unavailable:'x'}),policy,now,{...held,until:at(-700000)}),null);
   assert.equal(conversationLimit({...a(100),session:{usedPercent:100,resetsAt:at(-1000)}},policy,now,held),held);
+  assert.equal(conversationLimit({...a(50),weekly:{usedPercent:100,resetsAt:at(-1000)}},policy,now,held),held);
+  assert.equal(conversationLimit({...a(50),weekly:{usedPercent:100,resetsAt:at(-700000)}},policy,now,held),null);
 });
 
 test('unopened windows and weekly-only plans can start work',()=>{

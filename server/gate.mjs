@@ -9,7 +9,7 @@ const identifier=/^[\w.:-]{1,200}$/;
 export const WAITER_TTL_MS=20000;
 const LOOKUP_MS=5000;
 const FRESH_MS=300000;
-// Without new readings, release a conversation this long after its known reset.
+// Without a new reading, release a conversation this long after its known reset.
 const UNREAD_MS=600000;
 
 export const nativeSessions=thread=>[...new Set((thread?.providerThreads||[]).map(t=>t.nativeThreadRef?.nativeId).filter(Boolean))];
@@ -24,7 +24,7 @@ export function conversationLimit(account,policy,now=Date.now(),held=null){
     if(!window||unstarted(window)||!Number.isFinite(window.usedPercent)||100-window.usedPercent>keep)continue;
     const reset=Date.parse(window.resetsAt);
     // The window ended after this reading. Wait for the next one if already held.
-    if(Number.isFinite(reset)&&reset<=now){if(held)hits.push(held);continue;}
+    if(Number.isFinite(reset)&&reset<=now){if(held&&now-reset<UNREAD_MS)hits.push(held);continue;}
     hits.push({kind,reason:kind==='session'?'Session limit reached.':'Weekly limit reached.',until:Number.isFinite(reset)?new Date(reset).toISOString():null});
   }
   return hits.sort((a,b)=>Date.parse(b.until||0)-Date.parse(a.until||0))[0]||null;

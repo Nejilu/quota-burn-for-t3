@@ -10,6 +10,15 @@ export const providerOf = account => providers[driverOf(account)];
 export const readingMaxAge = (account, ms) => ms + (providerOf(account)?.readingCacheMs || 0);
 // A provider reports no reset date for a window that no request has opened yet.
 export const unstarted = window => !!window && window.usedPercent === 0 && window.resetsAt == null;
+// Claude Code can repeat its last reading for 20 minutes or more after a reset.
+// Its session has ended by then, so do not wait for the next reading. After an
+// hour without one, the quota is unknown again.
+const RESET_SETTLE_MS = 60000, RESET_TRUST_MS = 3600000;
+export function afterReset(account, now = Date.now()) {
+  const elapsed = now - Date.parse(account?.session?.resetsAt);
+  if (!(elapsed >= RESET_SETTLE_MS && elapsed < RESET_TRUST_MS)) return account;
+  return { ...account, session: { ...account.session, usedPercent: 0, resetsAt: null } };
+}
 // Antigravity meters Gemini and Claude/GPT models separately. Goals use Gemini only.
 export const antigravityWindow = window => !/^3p-/.test(window.id) && !/claude|gpt/i.test(window.label || '');
 export const antigravityModel = model => /^gemini/i.test(model.slug || '') || /^gemini/i.test(model.name || '');

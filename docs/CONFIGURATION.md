@@ -84,6 +84,11 @@ never holds them. **Resume now** releases a conversation until the next window.
 Claude and Antigravity can only wait before a tool, so an answer without tools
 finishes normally.
 
+**After a session reset.** Claude Code can repeat its last reading for 20 minutes or
+more. One minute after the announced reset, Quota Burn treats the session as new and
+continues. After an hour without a new reading, the quota is unknown again. A new
+week always needs a new reading before managed work continues.
+
 If Quota Burn is unreachable, agents continue normally. A turn already on hold
 waits up to 30 minutes, and at least 10 minutes past the known reset.
 

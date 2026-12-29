@@ -5,7 +5,7 @@ Versions tested on 29 December 2026: T3 0.1.18, Codex CLI 0.180.0, Claude Code
 
 ## Automated checks
 
-TypeScript validation, 127 automated tests and the production build. Run
+TypeScript validation, 129 automated tests and the production build. Run
 `npm.cmd run typecheck`, `npm.cmd test` and `npm.cmd run build`. The suite covers
 planner boundaries, weekly plans, policies and campaign caps, provider normalization, protocol
 compatibility, native ownership and Stop, hooks and holds, the hook installer,
@@ -24,6 +24,8 @@ The limits below were reached by raising the reserve, not by spending the quota.
 | --- | --- |
 | Native goal reaches the session reserve | Turn held before its next tool call; nothing ran during the hold. |
 | Limit lifted | Same turn continued. |
+| Hold across a real session reset | Held for 2 h 46 min, then the same turn completed its goal. Claude Code repeated its old reading for 20 minutes after the reset; 0.4.1 no longer waits for it. |
+| Old reading repeated after the reset (simulated reading) | Same turn continued one minute after the announced reset. |
 | Stop while held | T3 confirmed the interruption and the hook ended. |
 | Goal activated again after a Stop | Same conversation continued. |
 | Quota Burn killed during a hold | The watchdog stopped the goal and paused automation. |
