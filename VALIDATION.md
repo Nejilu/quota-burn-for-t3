@@ -1,11 +1,11 @@
 # Validation status
 
-Versions tested on 29 December 2026: T3 0.1.18, Codex CLI 0.180.0, Claude Code
+Versions tested on 29 and 30 December 2026: T3 0.1.18, Codex CLI 0.180.0, Claude Code
 2.1.358 and Antigravity CLI 1.6.4. The lockfile may record older versions.
 
 ## Automated checks
 
-TypeScript validation, 141 automated tests and the production build. Run
+TypeScript validation, 143 automated tests and the production build. Run
 `npm.cmd run typecheck`, `npm.cmd test` and `npm.cmd run build`. The suite covers
 planner boundaries, weekly plans, policies and campaign caps, provider normalization, protocol
 compatibility, native ownership and Stop, hooks and holds, the shared Codex profile, the hook installer,
@@ -43,7 +43,22 @@ account each ran a small goal, started by a weekly share at the start of the wee
 | Antigravity goal reaches the session reserve | Held before its next tool call; nothing ran for 50 seconds. |
 | Limit lifted | The same run continued and completed its goal without a Stop or a new message. |
 
+## Real turns in a shared Codex profile
+
+Quota Burn 0.5.0 with T3 0.1.18, on Linux, with two ChatGPT accounts. The limits were
+reached by raising the thresholds, not by spending the quota.
+
+| Path | Result |
+| --- | --- |
+| Conversation started by the user, two account changes | One turn and one message; every command ran once and the answer was complete. |
+| Managed single turn, two account changes | Same result; usage moved to the account in use. |
+| Both accounts at their limit, then one available | Held for 29 seconds without any model request, then the same turn continued on that account. |
+| Prompt cache after a change | 96 to 99% of about 15,000 tokens still came from the cache. |
+| Time to change account | About one second. |
+
 ## Not validated end to end
+
+- A shared Codex profile over real resets, over several days, or with long conversations.
 
 - Codex and Antigravity holds longer than about a minute. A Codex turn held for
   11 minutes by a similar hook did continue in T3.

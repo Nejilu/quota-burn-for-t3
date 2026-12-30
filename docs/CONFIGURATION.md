@@ -135,8 +135,9 @@ in use. It stops the goal only when no account can continue.
 **What to expect**
 
 - All conversations open in this profile change account together.
-- The prompt cache may not follow to the new account, which then reads the whole
-  conversation again. An account with less than 5% to spend is not used.
+- The prompt cache followed to the new account in our checks. OpenAI does not promise
+  it: without it, the new account reads the whole conversation again.
+- An account with less than 5% to spend is not used.
 - An account with an unknown quota is not used.
 - After a failed change, that account is not tried again for five minutes.
 

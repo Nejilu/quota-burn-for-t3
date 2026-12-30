@@ -13,7 +13,7 @@ export const sharedInstance=(accounts,id)=>accounts.flatMap(a=>a.instances||[]).
 export function sharedAccounts(accounts,id) {
   return (sharedInstance(accounts,id)?.shared||[]).map(source=>({source,account:accounts.find(a=>a.instances.some(i=>i.id===source))})).filter(m=>m.account);
 }
-// Changing account makes the agent read the conversation again without its cache.
+// The new account may have to read the whole conversation again, without its cache.
 // Do not do it for a nearly empty session.
 export const SWITCH_ROOM=5;
 export const sessionRoom=(account,keep)=>account.session?100-account.session.usedPercent-keep:100;
