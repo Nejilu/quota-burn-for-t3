@@ -107,6 +107,7 @@ export class Engine {
       if(p.state==='completed'&&!this.runs().some(r=>r.projectId===id&&activeStatuses.includes(r.status)))return;
       p.state='paused';p.reason='Pause requested.';this.store.put('projects',p);
       for(const run of this.runs().filter(r=>r.projectId===id&&activeStatuses.includes(r.status))){
+        if(run.inactiveGoal){delete run.inactiveGoal;this.store.put('runs',run);}
         const thread=await this.t3.readThread(run.threadId);
         if(userIntervened(thread,run))continue;
         if(run.wireProtocol===2){

@@ -70,7 +70,8 @@ export class Gate {
     this.waiters.set(id,{...target,since:previous?.since||now,lastSeen:Date.now()});
     return {hold:true,until:target.until||null,...(target.use?{account:target.use}:{})};
   }
-  name(source){return this.engine.accounts().find(a=>a.instances.some(i=>i.id===source))?.name||source;}
+  // T3 often gives two accounts the same name: add the profile then.
+  name(source){const accounts=this.engine.accounts(),a=accounts.find(a=>a.instances.some(i=>i.id===source));return !a?.name?source:accounts.some(o=>o!==a&&o.name===a.name)?`${a.name} · ${source}`:a.name;}
 
   // Undefined when Quota Burn did not start this conversation, null to continue.
   async managed(driver,ids,now,source){

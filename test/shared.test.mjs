@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,mkdir,readFile,rm,stat,writeFile} from 'node:fs/promises';
+import {copyFile,mkdtemp,mkdir,readFile,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {PassThrough} from 'node:stream';
@@ -93,7 +93,7 @@ test('your own conversation in a shared profile changes account or waits, withou
     const ask=(account,id='h')=>f.engine.gate.decide({provider:'codex',session:'session-mine',id,account});
     assert.deepEqual(await ask('i'),{hold:false});
     f.a.session.usedPercent=98;assert.deepEqual(await ask('i'),{hold:true,until:null,account:'j'});
-    assert.deepEqual(await ask('j'),{hold:false});assert.match(f.store.events()[0].message,/Account changed to B: Mine/);
+    assert.deepEqual(await ask('j'),{hold:false});assert.match(f.store.events()[0].message,/Account changed to B: Mine/);f.b.name=f.a.name;assert.equal(f.engine.gate.name('j'),`${f.a.name} · j`);
     f.b.session.usedPercent=98;assert.deepEqual(await ask('j'),{hold:true,until:f.a.session.resetsAt});
     assert.equal(f.engine.snapshot().holds.length,1);
     f.a.session={usedPercent:0,resetsAt:later(5),windowDurationMins:300};assert.equal((await ask('j')).account,'i');
@@ -165,6 +165,24 @@ test('the relay changes the account of a running Codex and stays invisible to T3
     await writeFile(join(f.homes.a,'auth.json'),JSON.stringify({tokens:{id_token:jwt({email:'b@x'}),access_token:'a-3',refresh_token:'r',account_id:'a'}}));
     assert.deepEqual(await askRelay(f.relay.address,{use:'a'}),{account:'a'});assert.equal((await f.call(6,'turn/start')).result.token,'a-3');
   }finally{await f.close();}
+});
+
+test('Codex runs in its own process group and stops with the relay',{skip:process.platform==='win32'},async()=>{
+  const root=await mkdtemp(join(tmpdir(),'quota-burn-relay-')),homes={a:join(root,'a'),b:join(root,'b')},file=join(root,'relay.mjs'),codex=join(root,'codex');
+  try{
+    for(const [name,path] of Object.entries(homes)){await mkdir(path);await login(path,name);}
+    await copyFile(new URL('../hooks/relay.mjs',import.meta.url),file);await writeFile(codex,'#!/usr/bin/env node\n'+fakeCodex,{mode:0o755});
+    const env={...process.env,CODEX_HOME:join(root,'pool'),QUOTA_BURN_CODEX:codex,QUOTA_BURN_ACCOUNTS:`a=${homes.a},b=${homes.b}`};
+    const groupOf=async pid=>(await readFile(`/proc/${pid}/stat`,'utf8')).split(') ')[1].split(' ')[2],alive=pid=>{try{process.kill(pid,0);return true;}catch{return false;}};
+    for(const stop of ['SIGTERM','SIGKILL']){
+      const relay=spawn(process.execPath,[file,'app-server'],{env,stdio:['pipe','pipe','inherit'],detached:true}),closed=new Promise(r=>relay.on('close',r));
+      relay.stdin.write('{"id":1,"method":"initialize"}\n');await new Promise(r=>relay.stdout.once('data',r));
+      const child=+(await readFile(`/proc/${relay.pid}/task/${relay.pid}/children`,'utf8')).trim();
+      assert.equal(await groupOf(relay.pid),String(relay.pid));assert.equal(await groupOf(child),String(child));
+      process.kill(-relay.pid,stop);await closed;for(let i=0;alive(child)&&i<100;i++)await new Promise(r=>setTimeout(r,20));
+      assert.equal(alive(child),false,stop);
+    }
+  }finally{await rm(root,{recursive:true,force:true});}
 });
 
 test('the relay keeps the previous account when a change fails',async()=>{

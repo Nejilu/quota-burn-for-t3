@@ -29,6 +29,15 @@ for(const [name,mutate]of[
   ['turn cap',f=>{f.store.put('projects',{...f.store.get('projects','p'),maxTurns:1});f.phase();}]
 ])test(`native work stops on ${name}`,async()=>{const f=fixture();try{await f.launch();mutate(f);await f.engine.pollRuns();assert.equal(f.commands.at(-1).type,'run.interrupt');assert.equal(f.engine.runs()[0].status,'interrupting');await f.engine.pollRuns();assert.equal(f.engine.runs()[0].status,'interrupted');}finally{f.close();}});
 
+test('a single turn runs for a goal that is not activated, until it is paused',async()=>{
+  const f=fixture();try{
+    f.store.put('projects',{...f.store.get('projects','p'),state:'paused'});await f.engine.launch(f.store.get('projects','p'),f.a,null,{single:true});
+    await f.engine.pollRuns();assert.equal(f.engine.runs()[0].status,'running');assert.equal(f.store.get('projects','p').state,'paused');
+    const read=f.t3.readThread;f.t3.readThread=async()=>{throw Error('T3 is away');};await assert.rejects(f.engine.projectAction('p','pause'),/away/);f.t3.readThread=read;
+    await f.engine.pollRuns();assert.equal(f.commands.at(-1).type,'run.interrupt');assert.equal(f.engine.runs()[0].status,'interrupting');
+  }finally{f.close();}
+});
+
 test('a paused or exhausted campaign stops its owned native goal',async()=>{
   for(const patch of [{status:'paused'},{consumedPoints:20}]){const f=fixture();try{const c=f.engine.saveCampaign({name:'C',mode:'immediate',accountIds:['a'],maxPoints:10});await f.engine.launch(f.p,f.a,c);f.store.put('campaigns',{...c,...patch});await f.engine.pollRuns();assert.equal(f.commands.at(-1).type,'run.interrupt');}finally{f.close();}}
 });

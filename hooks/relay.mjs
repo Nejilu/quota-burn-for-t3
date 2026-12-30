@@ -153,9 +153,12 @@ async function main() {
   const relay=new Relay({accounts:parseAccounts(process.env.QUOTA_BURN_ACCOUNTS),home:process.env.CODEX_HOME||join(homedir(),'.codex'),dir:join(dirname(fileURLToPath(import.meta.url)),'relay')});
   await relay.prepare();
   const serves=args.includes('app-server');if(serves)await relay.listen();
-  const child=spawn(codex,args,{stdio:serves?['pipe','pipe','inherit']:'inherit',env:{...process.env,...(serves?{QUOTA_BURN_RELAY:relay.address}:{})}});
+  // T3 keeps a status check open for a minute while its process group has another process.
+  // Codex gets its own group, and stops with this process: its input closes.
+  const group=serves&&process.platform!=='win32';
+  const child=spawn(codex,args,{detached:group,stdio:serves?['pipe','pipe','inherit']:'inherit',env:{...process.env,...(serves?{QUOTA_BURN_RELAY:relay.address}:{})}});
   if(serves)relay.attach(child,process.stdin,process.stdout);
-  for(const signal of ['SIGINT','SIGTERM','SIGHUP'])process.on(signal,()=>child.kill(signal));
+  for(const signal of ['SIGINT','SIGTERM','SIGHUP'])process.on(signal,()=>{try{group?process.kill(-child.pid,signal):child.kill(signal);}catch{/* Already stopped. */}});
   const code=await new Promise(done=>{child.on('error',()=>{console.error('Quota Burn: could not start Codex.');done(1);});child.on('close',(value,signal)=>done(value??(signal?1:0)));});
   await relay.close();
   process.stdout.write('',()=>process.exit(code));

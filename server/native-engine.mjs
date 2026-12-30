@@ -50,6 +50,8 @@ export async function launchV2(project,account,campaign,{single=false}={}) {
     campaignId:campaign?.id||null,threadId,messageId:randomUUID(),commandId:randomUUID(),createCommandId:randomUUID(),
     status:'prepared',startedAt:iso(),baselineUserIds:(thread?.messages||[]).filter(m=>m.role==='user').map(m=>m.id),single,
     model:project.model,maxMinutes:project.maxMinutes,nativeTurnIds:[],countedTurns:0,objective:native?objective:null};
+  // A single turn also runs for a goal that is not activated. Pausing it still stops it.
+  if(single&&project.state==='paused')run.inactiveGoal=true;
   weeklyKeep(run,account,this.policy(account.id));
   const modelSelection={instanceId:instance.id,model:project.model,options:project.options};
   run.command={type:'message.dispatch',commandId:run.commandId,threadId,messageId:run.messageId,text,attachments:[],modelSelection,dispatchMode:{type:'start_immediately'}};
@@ -166,7 +168,7 @@ export async function pollNativeRun(run,{changed=false}={}) {
     if(next){
       run.accountId=next.account.id;run.campaignId=next.campaignId;delete run.week;run.hold=null;
       this.store.put('runs',run);this.store.put('projects',p);
-      this.store.log('account',`Account changed to ${next.account.name}: ${p.name}`,{runId:run.id,projectId:p.id});
+      this.store.log('account',`Account changed to ${this.gate?.name(next.source)||next.account.name}: ${p.name}`,{runId:run.id,projectId:p.id});
       return pollNativeRun.call(this,run,{changed:true});
     }
   }
@@ -177,7 +179,7 @@ export async function pollNativeRun(run,{changed=false}={}) {
   const repeated=summaries.length===3&&summaries.every(x=>x===summaries[0]);
   const turnsLimited=run.native&&p.maxTurns>0&&(p.turns>p.maxTurns||p.turns>=p.maxTurns&&latestNative?.status==='completed');
   const settings=this.store.settings();
-  const prohibited=settings.mode==='paused'||(!run.single&&settings.mode!=='active')||p.state==='paused'||policy.paused||(!run.single&&!policy.enabled&&!c);
+  const prohibited=settings.mode==='paused'||(!run.single&&settings.mode!=='active')||p.state==='paused'&&!run.inactiveGoal||policy.paused||(!run.single&&!policy.enabled&&!c);
   const otherWork=(this.t3.shell?.threads||[]).some(t=>t.id!==run.threadId&&t.lineage?.rootThreadId!==run.threadId&&isBusy(t)&&
     (this.t3.remote||a?.instances.some(i=>i.id===t.modelSelection?.instanceId)||(this.t3.shell.projects||[]).some(s=>s.id===t.projectId&&overlappingWorkspace(s.workspaceRoot,p.repositoryRoot))));
   const guard=this.store.get('watchdog','global');
