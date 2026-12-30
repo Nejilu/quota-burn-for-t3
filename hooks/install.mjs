@@ -43,7 +43,10 @@ export async function install({dir,url,token,codex=[],claude=[],antigravity=[],r
   if(!remove){
     if(!/^https?:\/\//.test(url||'')||!/^[a-f0-9]{64}$/.test(token||''))throw Error('A Quota Burn URL and hook token are required.');
     await save(join(dir,'hook.json'),JSON.stringify({url,token})+'\n',0o600);
-    if(resolve(source)!==resolve(dir))await save(script,await readFile(join(source,'hook.mjs'),'utf8'));
+    if(resolve(source)!==resolve(dir)){
+      await save(script,await readFile(join(source,'hook.mjs'),'utf8'));
+      await save(join(dir,'relay.mjs'),await readFile(join(source,'relay.mjs'),'utf8'),0o755);
+    }
   }
   const merge=async(file,change)=>{
     const original=await read(file),before=parse(original),after=change(before);

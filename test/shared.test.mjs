@@ -1,0 +1,191 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtemp,mkdir,readFile,rm,stat,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {PassThrough} from 'node:stream';
+import {fixture} from './support.mjs';
+import {T3Adapter} from '../server/t3.mjs';
+import {sharedProfiles} from '../server/shared.mjs';
+import {Relay,parseAccounts} from '../hooks/relay.mjs';
+import {askRelay,runHook} from '../hooks/hook.mjs';
+import {goalProfiles,primaryInstance,toggleProfile} from '../src/accounts.mjs';
+
+const later=h=>new Date(Date.now()+h*3600000).toISOString(),now=()=>new Date().toISOString();
+// Accounts A and B behind one profile named pool.
+function pair(){
+  const f=fixture(),pool={id:'pool',name:'Shared',driver:'codex',nativeGoals:true,shared:['i','j'],models:[{id:'m',options:[]}]};
+  const b={...structuredClone(f.a),id:'b',name:'B',instances:[{...f.a.instances[0],id:'j'},pool]};b.session.resetsAt=later(3);
+  f.a.instances.push(pool);f.a.session.resetsAt=later(2);f.t3.accounts.push(b);f.b=b;
+  for(const id of ['a','b'])f.store.put('policies',{id,enabled:true,weeklyParts:[{share:100,when:'start',hours:0}]});
+  f.store.put('projects',{...f.store.get('projects','p'),instanceIds:['pool']});
+  f.read=()=>{for(const a of [f.a,b])a.checkedAt=now();};
+  f.ask=(account,extra={})=>f.engine.gate.decide({provider:'codex',session:'session-'+f.engine.runs()[0].threadId,id:'hook-1',account,...extra});
+  f.stops=()=>f.commands.filter(c=>c.type==='run.interrupt').length;f.sent=()=>f.commands.filter(c=>c.type==='message.dispatch').length;
+  return f;
+}
+async function started(){const f=pair();await f.launch();await f.engine.pollRuns();assert.deepEqual(await f.ask('i'),{hold:false});return f;}
+
+test('a goal changes account at the session limit, in the same turn',async()=>{
+  const f=await started();try{
+    f.a.session.usedPercent=96;await f.engine.pollRuns();
+    assert.equal(f.engine.runs()[0].accountId,'b');assert.equal(f.engine.runs()[0].status,'running');
+    assert.deepEqual(await f.ask('i'),{hold:true,until:null,account:'j'});
+    assert.deepEqual(await f.ask('j'),{hold:false});
+    // And back, once B is spent and A has started a new session.
+    f.b.session.usedPercent=97;f.a.session={usedPercent:0,resetsAt:later(5),windowDurationMins:300};await f.engine.pollRuns();
+    assert.equal((await f.ask('j')).account,'i');assert.deepEqual(await f.ask('i'),{hold:false});
+    assert.equal(f.stops(),0);assert.equal(f.sent(),1);
+    assert.equal(f.store.events().filter(e=>e.kind==='account').length,2);
+  }finally{f.close();}
+});
+
+test('a single turn changes account too, outside the schedule of the other one',async()=>{
+  const f=pair();try{
+    for(const id of ['a','b'])f.store.put('policies',{id,enabled:false,weeklyParts:[{share:100,when:'end',hours:0}]});
+    await f.launch({single:true});await f.engine.pollRuns();assert.deepEqual(await f.ask('i'),{hold:false});
+    f.a.session.usedPercent=96;await f.engine.pollRuns();assert.equal((await f.ask('i')).account,'j');assert.deepEqual(await f.ask('j'),{hold:false});assert.equal(f.stops(),0);
+  }finally{f.close();}
+});
+
+test('a goal waits for the first account to reset when both are at their limit',async()=>{
+  const f=await started();try{
+    f.a.session.usedPercent=96;f.b.session.usedPercent=96;await f.engine.pollRuns();
+    assert.deepEqual(await f.ask('i'),{hold:true,until:f.a.session.resetsAt});await f.engine.pollRuns();
+    assert.equal(f.engine.runs()[0].status,'held');assert.equal(f.engine.runs()[0].accountId,'a');
+    f.b.session={usedPercent:0,resetsAt:later(5),windowDurationMins:300};await f.engine.pollRuns();
+    assert.equal((await f.ask('i')).account,'j');assert.deepEqual(await f.ask('j'),{hold:false});assert.equal(f.stops(),0);
+  }finally{f.close();}
+});
+
+test('a spent week moves a goal to the other account, waits for its session, or stops when both are spent',async()=>{
+  let f=await started();try{f.a.weekly.usedPercent=95;await f.engine.pollRuns();assert.equal(f.engine.runs()[0].accountId,'b');assert.equal(f.stops(),0);}finally{f.close();}
+  f=await started();try{
+    f.a.weekly.usedPercent=95;f.b.session.usedPercent=96;await f.engine.pollRuns();assert.equal(f.stops(),0);
+    assert.deepEqual(await f.ask('i'),{hold:true,until:f.b.session.resetsAt});
+  }finally{f.close();}
+  f=await started();try{f.a.weekly.usedPercent=95;f.b.weekly.usedPercent=95;await f.engine.pollRuns();assert.equal(f.stops(),1);}finally{f.close();}
+});
+
+test('a goal never uses an account that is paused, excluded from scheduling, unread or nearly empty',async()=>{
+  for(const act of [f=>f.engine.setPolicy('b',{paused:true}),f=>f.engine.setPolicy('b',{enabled:false}),f=>{f.b.checkedAt=new Date(Date.now()-900000).toISOString();},f=>{f.b.session.usedPercent=92;}]){
+    const f=await started();try{await act(f);f.a.session.usedPercent=96;await f.engine.pollRuns();assert.equal(f.engine.runs()[0].accountId,'a');assert.equal((await f.ask('i')).account,undefined);}finally{f.close();}
+  }
+});
+
+test('a refused change is reported once and the goal stays on hold',async()=>{
+  const f=await started();try{
+    f.a.session.usedPercent=96;await f.engine.pollRuns();assert.equal((await f.ask('i')).account,'j');
+    for(let i=0;i<3;i++){const answer=await f.ask('i',{failed:'j'});assert.equal(answer.hold,true);assert.equal(answer.account,undefined);await f.engine.pollRuns();}
+    assert.equal(f.stops(),0);assert.equal(f.store.events().filter(e=>e.level==='error').length,1);
+  }finally{f.close();}
+});
+
+test('a new goal turn starts on the account the scheduler chose',async()=>{
+  const f=pair();try{f.a.session.usedPercent=96;await f.engine.tick();assert.equal(f.engine.runs()[0].accountId,'b');assert.equal((await f.ask('i')).account,'j');assert.deepEqual(await f.ask('j'),{hold:false});}finally{f.close();}
+});
+
+test('your own conversation in a shared profile changes account or waits, without the hold option',async()=>{
+  const f=pair();try{
+    await f.t3.dispatch({type:'thread.create',threadId:'mine',projectId:'repo',modelSelection:{instanceId:'pool'}});
+    f.t3.shell.threads=[{id:'mine',title:'Mine',projectId:'repo',modelSelection:{instanceId:'pool'},session:{status:'running'}}];
+    const ask=(account,id='h')=>f.engine.gate.decide({provider:'codex',session:'session-mine',id,account});
+    assert.deepEqual(await ask('i'),{hold:false});
+    f.a.session.usedPercent=98;assert.deepEqual(await ask('i'),{hold:true,until:null,account:'j'});
+    assert.deepEqual(await ask('j'),{hold:false});assert.match(f.store.events()[0].message,/Account changed to B: Mine/);
+    f.b.session.usedPercent=98;assert.deepEqual(await ask('j'),{hold:true,until:f.a.session.resetsAt});
+    assert.equal(f.engine.snapshot().holds.length,1);
+    f.a.session={usedPercent:0,resetsAt:later(5),windowDurationMins:300};assert.equal((await ask('j')).account,'i');
+    f.a.session.usedPercent=98;await ask('j');f.engine.gate.release('mine');assert.deepEqual(await ask('j'),{hold:false});
+    // The same accounts outside the shared profile keep their own setting.
+    assert.deepEqual(await f.engine.gate.decide({provider:'codex',session:'session-mine',id:'x'}),{hold:false});
+  }finally{f.close();}
+});
+
+test('T3 accounts own the shared profile, which reports no quota and exposes no path',async()=>{
+  const window=(id,kind,usedPercent)=>({id,kind,usedPercent,resetsAt:later(3)});
+  const provider=(instanceId,email,used)=>({instanceId,driver:'codex',enabled:true,installed:true,auth:{status:'authenticated',email},models:[],usageLimits:{checkedAt:now(),windows:[window('primary','session',used),window('secondary','weekly',used)]}});
+  const t3=new T3Adapter({tokenFile:'/none',origin:'http://t3:3773'});
+  const accounts=await t3.normalize({providers:[provider('codex','a@x',10),provider('second','b@x',20),provider('pool','b@x',99)],settings:{providerInstances:{pool:{environment:[{name:'QUOTA_BURN_ACCOUNTS',value:'codex=/h/.codex,second=/h/.codex-second'}]}}}});
+  t3.accounts=accounts;assert.equal(accounts.length,2);
+  assert.deepEqual(accounts.map(a=>[a.session.usedPercent,a.instances.map(i=>i.id)]),[[10,['codex','pool']],[20,['second','pool']]]);
+  assert.ok(!JSON.stringify(t3.publicAccounts()).includes('/h/'));
+  assert.equal(sharedProfiles('codex=/a'),null);assert.equal(sharedProfiles(undefined),null);
+  const rows=goalProfiles(accounts),pool=rows.at(-1);
+  assert.deepEqual(rows.map(r=>r.key),[...accounts.map(a=>a.id),'pool']);assert.equal(primaryInstance(accounts[1]).id,'second');
+  assert.deepEqual(toggleProfile(accounts,['codex','second'],pool,true),['pool']);
+  assert.deepEqual(toggleProfile(accounts,['pool'],rows[1],true),['second']);assert.deepEqual(toggleProfile(accounts,['pool'],pool,false),[]);
+});
+
+// A stand-in for Codex: it keeps the sign-in in memory until it lists its apps.
+const fakeCodex=`
+const fs=require('fs'),path=require('path');const read=()=>JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME,'auth.json'),'utf8')).tokens;let t=read();
+const email=()=>JSON.parse(Buffer.from(t.id_token.split('.')[1],'base64url')).email;let b='',busy=0;
+process.stdin.setEncoding('utf8');process.stdin.on('data',c=>{b+=c;let i;while((i=b.indexOf('\\n'))>=0){const m=JSON.parse(b.slice(0,i));b=b.slice(i+1);if(m.id===undefined)continue;
+if(m.method==='app/list'){busy=Date.now()+250;if(!fs.existsSync(path.join(process.env.CODEX_HOME,'stuck')))t=read();setTimeout(()=>out({id:m.id,error:{code:1,message:'no apps'}}),300);continue;}
+if(m.method==='account/read'&&Date.now()<busy){out({id:m.id,error:{code:2,message:'unavailable'}});continue;}
+out({id:m.id,result:m.method==='account/read'?{account:{type:'chatgpt',email:email()}}:{method:m.method,text:m.params&&m.params.text,token:t.access_token}});}});
+process.stdin.on('end',()=>process.exit(0));const out=m=>process.stdout.write(JSON.stringify(m)+'\\n');`;
+const jwt=claims=>'e30.'+Buffer.from(JSON.stringify(claims)).toString('base64url')+'.s';
+const login=(home,name,version=1)=>writeFile(join(home,'auth.json'),JSON.stringify({auth_mode:'chatgpt',tokens:{id_token:jwt({email:name+'@x'}),access_token:`${name}-${version}`,refresh_token:'refresh-'+name,account_id:name}}));
+async function relayFixture(){
+  const root=await mkdtemp(join(tmpdir(),'quota-burn-relay-')),homes={a:join(root,'a'),b:join(root,'b')},home=join(root,'pool');
+  for(const [name,path] of Object.entries(homes)){await mkdir(path);await login(path,name);}
+  const relay=new Relay({accounts:parseAccounts(`a=${homes.a},b=${homes.b}`),home,dir:join(root,'relay')});await relay.prepare();await relay.listen();
+  const child=spawn(process.execPath,['-e',fakeCodex],{env:{...process.env,CODEX_HOME:home},stdio:['pipe','pipe','inherit']}),input=new PassThrough(),output=new PassThrough();relay.attach(child,input,output);
+  let text='';const received=[];output.setEncoding('utf8');output.on('data',c=>{text+=c;let i;while((i=text.indexOf('\n'))>=0){received.push(JSON.parse(text.slice(0,i)));text=text.slice(i+1);}});
+  const send=m=>input.write(JSON.stringify(m)+'\n');
+  const call=async(id,method,params)=>{send({id,method,params});for(;;){const m=received.find(m=>m.id===id);if(m)return m;await new Promise(r=>setTimeout(r,5));}};
+  return {root,homes,home,relay,input,received,send,call,async close(){input.end();await new Promise(r=>child.on('close',r));await relay.close();await rm(root,{recursive:true,force:true});}};
+}
+
+test('the relay changes the account of a running Codex and stays invisible to T3',async()=>{
+  const f=await relayFixture();try{
+    await assert.rejects(f.relay.use('b'),/starting/);assert.equal(f.relay.active,'a');
+    await f.call(1,'initialize');f.send({method:'initialized'});
+    assert.equal((await f.call(2,'turn/start',{text:'é'.repeat(200000)})).result.text.length,200000);
+    assert.deepEqual(await askRelay(f.relay.address),{account:'a'});
+    assert.deepEqual(await askRelay(f.relay.address,{use:'b'}),{account:'b'});
+    assert.equal((await f.call(3,'turn/start')).result.token,'b-1');
+    const copy=await readFile(join(f.home,'auth.json'),'utf8');assert.ok(!copy.includes('refresh-b'));
+    if(process.platform!=='win32')assert.equal((await stat(join(f.home,'auth.json'))).mode&0o777,0o600);
+    assert.match(await readFile(join(f.homes.a,'auth.json'),'utf8'),/refresh-a/);
+    // Codex renewed the sign-in in the account's own home.
+    await login(f.homes.b,'b',2);await f.relay.sync();assert.equal((await f.call(4,'turn/start')).result.token,'b-2');
+    // Signing out here would only touch the copy.
+    assert.match((await f.call(5,'account/logout')).error.message,/share this profile/);
+    assert.match((await askRelay(f.relay.address,{use:'c'})).error,/Unknown/);
+    await new Promise(r=>setTimeout(r,350));
+    assert.deepEqual(f.received.map(m=>m.id),[1,2,3,4,5]);
+    // Another Codex process of this profile starts on the same account and leaves the copy alone.
+    const before=(await stat(join(f.home,'auth.json'))).mtimeMs,next=new Relay({accounts:f.relay.accounts,home:f.home,dir:f.relay.dir});
+    await next.prepare();assert.equal(next.active,'b');assert.equal((await stat(join(f.home,'auth.json'))).mtimeMs,before);
+    // Two workspaces of one person have the same address.
+    await writeFile(join(f.homes.a,'auth.json'),JSON.stringify({tokens:{id_token:jwt({email:'b@x'}),access_token:'a-3',refresh_token:'r',account_id:'a'}}));
+    assert.deepEqual(await askRelay(f.relay.address,{use:'a'}),{account:'a'});assert.equal((await f.call(6,'turn/start')).result.token,'a-3');
+  }finally{await f.close();}
+});
+
+test('the relay keeps the previous account when a change fails',async()=>{
+  const f=await relayFixture();try{
+    await f.call(1,'initialize');f.send({method:'initialized'});await f.call(2,'x');
+    await rm(join(f.homes.b,'auth.json'));assert.match((await askRelay(f.relay.address,{use:'b'})).error,/Sign in/);
+    await login(f.homes.b,'b');await writeFile(join(f.home,'stuck'),'');f.relay.grace=200;
+    const answer=await askRelay(f.relay.address,{use:'b'});assert.equal(answer.account,'a');assert.match(answer.error,/previous account/);
+    assert.match(await readFile(join(f.home,'auth.json'),'utf8'),/a-1/);assert.match(await readFile(f.relay.state,'utf8'),/"a"/);assert.equal((await f.call(3,'x')).result.token,'a-1');
+  }finally{await f.close();}
+  assert.throws(()=>parseAccounts('a=/x'),/two/);assert.throws(()=>parseAccounts('a=/x,a=/y'),/two/);assert.throws(()=>parseAccounts('a,b'),/profile=/);
+  assert.throws(()=>new Relay({accounts:parseAccounts('a=/x,b=/y'),home:resolve('/x'),dir:'/z'}),/own Codex home/);
+});
+
+test('the hook changes account at once, and reports a refused change',async()=>{
+  const config={url:'http://burn:4317',token:'t'},sent=[];let active='a',sleeps=0;
+  const run=(answers,change)=>{sent.length=0;sleeps=0;return runHook('codex',{session_id:'s',prompt:'private'},config,{relay:'/relay',sleep:async()=>{sleeps++;},
+    ask:async(_,m={})=>m.use?change(m.use):{account:active},fetcher:async(_,o)=>{sent.push(JSON.parse(o.body));return{ok:true,json:async()=>answers.shift()};}});};
+  assert.equal(await run([{hold:true,account:'b'},{hold:false}],id=>({account:active=id})),'resumed');
+  assert.equal(sleeps,0);assert.deepEqual(sent.map(s=>s.account),['a','b']);assert.ok(!JSON.stringify(sent).includes('private'));
+  assert.equal(await run([{hold:true,account:'a'},{hold:true,until:null},{hold:false}],()=>({account:'b',error:'no'})),'resumed');
+  assert.deepEqual(sent.map(s=>s.failed),[undefined,'a',undefined]);assert.equal(sleeps,2);
+  assert.equal(await run([{hold:false}],()=>{throw Error();}),'allowed');
+});

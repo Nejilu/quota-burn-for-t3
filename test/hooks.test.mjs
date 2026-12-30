@@ -199,8 +199,8 @@ test('the installer keeps existing settings, changes nothing twice and removes o
     const mineHook={hooks:{PreToolUse:[{matcher:'Bash',hooks:[{type:'command',command:'mine.sh'}]}]},model:'x'};
     await writeFile(join(claude,'settings.json'),JSON.stringify(mineHook));await writeFile(join(profile,'config','hooks.json'),'');
     const options={dir:join(root,'burn'),url:'http://burn:4317',token:'a'.repeat(64),codex:[codex],claude:[claude],antigravity:await antigravityProfiles(t3),source:resolve('hooks')};
-    assert.equal((await install({...options,check:true})).length,5);await assert.rejects(readFile(join(codex,'hooks.json')));
-    assert.equal((await install(options)).length,5);assert.deepEqual(await install(options),[]);
+    assert.equal((await install({...options,check:true})).length,6);await assert.rejects(readFile(join(codex,'hooks.json')));
+    assert.equal((await install(options)).length,6);assert.deepEqual(await install(options),[]);
     const saved=JSON.parse(await readFile(join(claude,'settings.json'),'utf8'));assert.equal(saved.model,'x');assert.equal(saved.hooks.PreToolUse.length,2);
     assert.deepEqual(Object.keys(JSON.parse(await readFile(join(codex,'hooks.json'),'utf8')).hooks),['PreModelRequest']);
     assert.equal(JSON.parse(await readFile(join(profile,'config','hooks.json'),'utf8'))['quota-burn'].PreToolUse[0].matcher,'*');

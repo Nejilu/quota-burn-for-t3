@@ -10,7 +10,8 @@ import { Store } from './store.mjs';
 import { T3Adapter } from './t3.mjs';
 import { Engine } from './engine.mjs';
 import { settingsSchema } from './schema.mjs';
-import { plan,isBusy,activeStatuses } from './planner.mjs';
+import { isBusy,activeStatuses } from './planner.mjs';
+import { singleTurnBlock } from './shared.mjs';
 import { hookToken } from './hook-token.mjs';
 import { DATA,ROOT,VERSION } from './paths.mjs';
 
@@ -57,7 +58,7 @@ const server=createServer(async(req,res)=>{
           if(req.method==='POST'&&['pause','resume'].includes(action)){await engine.projectAction(id,action);return{ok:true};}
           if(req.method==='POST'&&action==='stop'){await engine.projectAction(id,'pause');for(const r of engine.runs().filter(r=>r.projectId===id&&['running','held','waiting-approval','waiting-input'].includes(r.status))){const th=await t3.readThread(r.threadId);const ownLast=th.messages.filter(m=>m.role==='user').at(-1)?.id===r.messageId;if(isBusy(th)&&ownLast){await t3.interrupt(r.threadId,r.turnId);store.put('runs',{...r,status:'interrupting',stopReason:'Project stop requested.'});}}return{ok:true};}
           if(req.method==='POST'&&action==='run'){
-            if(store.settings().mode==='paused')throw new Error('Leave global pause before starting a turn.');await engine.refresh();if(engine.runs().some(r=>activeStatuses.includes(r.status)))throw new Error('A managed turn is already active.');const p=store.get('projects',id);if(!p)throw new Error('Goal not found.');const a=t3.accounts.find(a=>a.instances.some(i=>p.instanceIds.includes(i.id)));if(!a)throw new Error('Account not found.');const d=plan(a,{...engine.policy(a.id),enabled:true});if(['paused','auth','unknown','stale','reserve','session'].includes(d.code))throw new Error(d.reason);const shell=await t3.readShell();if(shell.threads.some(t=>isBusy(t)&&(t3.remote||a.instances.some(i=>i.id===t.modelSelection?.instanceId)||shell.projects.some(s=>s.id===t.projectId&&overlappingWorkspace(s.workspaceRoot,p.repositoryRoot)))))throw new Error('T3 is already working on this account or repository.');return engine.launch(p,a,null,{single:true});
+            if(store.settings().mode==='paused')throw new Error('Leave global pause before starting a turn.');await engine.refresh();if(engine.runs().some(r=>activeStatuses.includes(r.status)))throw new Error('A managed turn is already active.');const p=store.get('projects',id);if(!p)throw new Error('Goal not found.');const blocked=a=>singleTurnBlock(a,engine.policy(a.id));const able=t3.accounts.filter(a=>a.instances.some(i=>p.instanceIds.includes(i.id))),a=able.find(a=>!blocked(a))||able[0];if(!a)throw new Error('Account not found.');if(blocked(a))throw new Error(blocked(a));const shell=await t3.readShell();if(shell.threads.some(t=>isBusy(t)&&(t3.remote||a.instances.some(i=>i.id===t.modelSelection?.instanceId)||shell.projects.some(s=>s.id===t.projectId&&overlappingWorkspace(s.workspaceRoot,p.repositoryRoot)))))throw new Error('T3 is already working on this account or repository.');return engine.launch(p,a,null,{single:true});
           }
         }
         if(path==='/api/campaigns'&&req.method==='POST')return engine.saveCampaign(data);

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { isBusy, userIntervened, campaignEnd, plan, quotaWindowsValid, weeklyKeep } from './planner.mjs';
 import { extraQuotaBlock,readingMaxAge,unstarted } from './providers.mjs';
 import { nativeSessions } from './gate.mjs';
+import { earliest,nextAccount,otherAccounts,sharedAccounts } from './shared.mjs';
 
 const iso=()=>new Date().toISOString();
 const workStates=new Set(['queued','preparing','starting','running','waiting']);
@@ -118,7 +119,11 @@ function holdRun(engine,run,p,thread,owned,hold){
   run.hold=null;return null;
 }
 
-export async function pollNativeRun(run) {
+// After the provider's own limit, a shared profile can continue on another account.
+// Wait for new readings first: they decide which one.
+const retryAt=(engine,run,a)=>nextAccount(engine,run)?new Date(Date.now()+2*engine.store.settings().pollSeconds*1000).toISOString():a?.session?.resetsAt||new Date(Date.now()+300000).toISOString();
+
+export async function pollNativeRun(run,{changed=false}={}) {
   const p=this.store.get('projects',run.projectId);if(!p)return;
   let thread;
   try{thread=await this.t3.readThread(run.threadId);}catch(error){run.error='T3 state unavailable; submission is not retried.';this.store.put('runs',run);return;}
@@ -153,6 +158,20 @@ export async function pollNativeRun(run) {
   // The weekly budget ends the work. Other limits only suspend it.
   const extra=a&&extraQuotaBlock(a,reserves);
   const spent=a?.weekly&&100-a.weekly.usedPercent<=(c?reserves.weeklyReserve:keep)||extra?.code==='reserve'&&extra.kind!=='session'||a&&plan(a,policy,c).code==='auth';
+  const working=workStates.has(current.status)||!finishedStates.has(current.status);
+  const others=otherAccounts(this,run),source=sharedAccounts(this.accounts(),run.instanceId).find(m=>m.account.id===run.accountId)?.source;
+  const refused=!!source&&!!this.gate?.failed(source);
+  if(!changed&&working&&!run.stopReason&&(limit||stale||refused)){
+    const next=nextAccount(this,run);
+    if(next){
+      run.accountId=next.account.id;run.campaignId=next.campaignId;delete run.week;run.hold=null;
+      this.store.put('runs',run);this.store.put('projects',p);
+      this.store.log('account',`Account changed to ${next.account.name}: ${p.name}`,{runId:run.id,projectId:p.id});
+      return pollNativeRun.call(this,run,{changed:true});
+    }
+  }
+  // Another account of a shared profile only waits for its session: keep the turn open.
+  const waiting=others.filter(m=>m.decision.code==='session').map(m=>m.decision.nextAt);
   const campaignStopped=run.campaignId&&(!c||!c.enabled||['paused','completed'].includes(c.status)||(campaignEnd(c)&&Date.parse(campaignEnd(c))<=Date.now())||(c.maxPoints!=null&&(c.consumedPoints||0)>=c.maxPoints));
   const summaries=turns.filter(t=>t.status==='completed').map(t=>thread.messages.filter(m=>m.role==='assistant'&&m.nativeTurnId===t.id).map(m=>m.text).join(' ').replace(/\s+/g,' ').trim()).filter(Boolean).slice(-3);
   const repeated=summaries.length===3&&summaries.every(x=>x===summaries[0]);
@@ -165,12 +184,11 @@ export async function pollNativeRun(run) {
   const guardAbsent=this.requireWatchdog&&(!guard||!Number.isFinite(Date.parse(guard.checkedAt))||Date.now()-Date.parse(guard.checkedAt)>15000);
   const unsafeRecovery=this.t3.rawConfig?.settings?.autoResumeLimitedThreads===true;
   let reason=run.stopReason;
-  if(!reason){reason=repeated?'Three identical native summaries: check progress.':prohibited?'Managed work paused.':guardAbsent?'Quota Burn watchdog unavailable.':unsafeRecovery?'Disable automatic usage-limit recovery in T3.':expired?'Maximum native turn duration reached.':stale?'Quotas have been unavailable for too long.':campaignStopped?(c?.reason||'Campaign stopped.'):limit?(a?.unavailable||(shareUsed?'Weekly share used.':'Quota reserve reached.')):turnsLimited?'Native turn limit reached.':otherWork?'Manual work takes priority.':null;}
+  if(!reason){reason=repeated?'Three identical native summaries: check progress.':prohibited?'Managed work paused.':guardAbsent?'Quota Burn watchdog unavailable.':unsafeRecovery?'Disable automatic usage-limit recovery in T3.':expired?'Maximum native turn duration reached.':stale?'Quotas have been unavailable for too long.':campaignStopped?(c?.reason||'Campaign stopped.'):limit?(a?.unavailable||(shareUsed?'Weekly share used.':'Quota reserve reached.')):turnsLimited?'Native turn limit reached.':otherWork?'Manual work takes priority.':refused?'Could not change account.':null;}
   // Never infer completion from the end of one phase: native goals own their lifecycle.
-  const working=workStates.has(current.status)||!finishedStates.has(current.status);
   const goalWorking=run.native&&thread.goal?.status==='active'&&working;
-  const mustStop=run.stopReason||repeated||prohibited||guardAbsent||unsafeRecovery||expired||campaignStopped||turnsLimited||spent;
-  const holding=working&&holdRun(this,run,p,thread,owned,!mustStop&&reason?{reason,until:holdUntil(a,reserves,{stale,limit})}:null);
+  const mustStop=run.stopReason||repeated||prohibited||guardAbsent||unsafeRecovery||expired||campaignStopped||turnsLimited||spent&&!waiting.length;
+  const holding=working&&holdRun(this,run,p,thread,owned,!mustStop&&reason?{reason,until:earliest(spent?null:holdUntil(a,reserves,{stale,limit}),...waiting)}:null);
   if(holding){run.status=holding;this.store.put('runs',run);this.store.put('projects',p);return;}
   if((working||goalWorking)&&reason){
     this.store.put('projects',p);
@@ -186,9 +204,9 @@ export async function pollNativeRun(run) {
       limitRecovery:{runId:current.id,resetAt:thread.limitRecovery.resetAt,autoResume:false,snooze:false}});
   }
   if(reason){finish(this,run,p,'interrupted',expired||turnsLimited||repeated?{state:repeated?'blocked':'paused',text:reason}:null);return;}
-  if(thread.goal?.status==='usage_limited'){finish(this,run,p,'interrupted',null);p.nextEligibleAt=a?.session?.resetsAt||new Date(Date.now()+300000).toISOString();this.store.put('projects',p);return;}
+  if(thread.goal?.status==='usage_limited'){finish(this,run,p,'interrupted',null);p.nextEligibleAt=retryAt(this,run,a);this.store.put('projects',p);return;}
   if(current.status==='interrupted'&&run.native&&thread.goal?.status==='active'){finish(this,run,p,'interrupted',null);return;}
-  if(current.status==='limited'&&thread.goal?.status!=='complete'){finish(this,run,p,'interrupted',null);p.nextEligibleAt=a?.session?.resetsAt||new Date(Date.now()+300000).toISOString();this.store.put('projects',p);return;}
+  if(current.status==='limited'&&thread.goal?.status!=='complete'){finish(this,run,p,'interrupted',null);p.nextEligibleAt=retryAt(this,run,a);this.store.put('projects',p);return;}
   if(current.status==='failed'){run.error='T3 run failed.';finish(this,run,p,'error',{state:'blocked',text:run.error});return;}
   if(!run.native){finish(this,run,p,'completed',{state:'completed',text:'Single turn completed.'});return;}
   // Antigravity works until its goal is met, then T3 removes the goal.
@@ -197,7 +215,7 @@ export async function pollNativeRun(run) {
     case 'complete':finish(this,run,p,'completed',{state:'completed',text:'Native goal completed.'});break;
     case 'blocked':finish(this,run,p,'completed',{state:'blocked',text:thread.goal.lastCheck||'Native goal blocked.'});break;
     case 'usage_limited':
-      finish(this,run,p,'interrupted',null);p.nextEligibleAt=a?.session?.resetsAt||new Date(Date.now()+300000).toISOString();this.store.put('projects',p);break;
+      finish(this,run,p,'interrupted',null);p.nextEligibleAt=retryAt(this,run,a);this.store.put('projects',p);break;
     case 'paused':case 'budget_limited':finish(this,run,p,'interrupted',{state:'paused',text:'Native goal paused in T3.'});break;
     default:finish(this,run,p,'interrupted',{state:'paused',text:'Native goal state needs review in T3.'});
   }

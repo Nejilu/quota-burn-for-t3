@@ -9,8 +9,24 @@ function baseLabel(account) {
 }
 
 export function primaryInstance(account) {
-  return account?.instances?.find(i => i.installed !== false && i.id === account.driver)
-    || account?.instances?.find(i => i.installed !== false) || null;
+  const own = account?.instances?.filter(i => i.installed !== false && !i.shared);
+  return own?.find(i => i.id === account.driver) || own?.[0] || null;
+}
+
+// What a goal can use: each account, then each profile shared by several accounts.
+export function goalProfiles(accounts) {
+  const shared = new Map(accounts.flatMap(a => a.instances).filter(i => i.shared).map(i => [i.id,i]));
+  return [
+    ...accounts.map(a => ({key:a.id,label:accountLabel(a,accounts),instance:primaryInstance(a),ids:a.instances.filter(i => !i.shared).map(i => i.id)})),
+    ...[...shared.values()].map(i => ({key:i.id,label:i.name,instance:i.installed === false ? null : i,ids:[i.id]})),
+  ];
+}
+// A goal uses one provider. A shared profile already covers its accounts, so it stands alone.
+export function toggleProfile(accounts,selected,profile,checked) {
+  if (!checked) return selected.filter(id => !profile.ids.includes(id));
+  if (profile.instance.shared) return [profile.instance.id];
+  const instance = id => accounts.flatMap(a => a.instances).find(i => i.id === id);
+  return [...selected.filter(id => !profile.ids.includes(id) && instance(id)?.driver === profile.instance.driver && !instance(id).shared),profile.instance.id];
 }
 
 export function accountLabel(account, accounts = []) {

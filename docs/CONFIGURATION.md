@@ -92,6 +92,58 @@ week always needs a new reading before managed work continues.
 If Quota Burn is unreachable, agents continue normally. A turn already on hold
 waits up to 30 minutes, and at least 10 minutes past the known reset.
 
+## Shared Codex profile
+
+One T3 profile can run on several ChatGPT accounts. `relay.mjs` starts Codex for this
+profile and changes its account between two model requests. The conversation, the turn
+and running commands are kept.
+
+**Before you start.** OpenAI's [terms](https://openai.com/policies/row-terms-of-use/)
+forbid circumventing rate limits. Using several accounts in turn on the same work may
+be treated that way, and could put these accounts at risk.
+
+**Setup**, on a Linux T3 host:
+
+1. Sign in to each account in its own T3 profile, for example `codex` and `second`.
+2. [Install the hooks](#hooks). This also copies `relay.mjs` next to `hook.mjs`.
+3. In T3, add a Codex profile:
+
+   | T3 field | Value |
+   | --- | --- |
+   | Command | `/home/me/.quota-burn/relay.mjs` |
+   | Config folder | `/home/me/.codex`, the same as the other profiles |
+   | Account folder | A new folder, `/home/me/.codex-shared` |
+   | Environment variable `QUOTA_BURN_ACCOUNTS` | `codex=/home/me/.codex,second=/home/me/.codex-second` |
+
+   The variable lists each account's T3 profile ID and Codex home. Do not mark it as
+   secret: Quota Burn reads the profile IDs from it.
+4. Approve the hook for the new folder:
+   `CODEX_HOME=/home/me/.codex-shared codex --no-daemon`, then `/hooks`.
+
+Set `QUOTA_BURN_CODEX` in the same profile if `codex` is not on T3's path.
+
+**Your own conversations.** Choose the shared profile in T3. The account changes when
+the current one reaches the **Hold when session quota is at** or **Hold when weekly
+quota is at** percentage of its policy. This does not need **Hold my T3 conversations
+at the limit**, and works while automation is paused. Conversations in the accounts'
+own profiles are unchanged.
+
+**Goals.** Choose the shared profile under **Allowed accounts**. The scheduler applies
+each account's reserves, weekly shares and campaigns, and records usage on the account
+in use. It stops the goal only when no account can continue.
+
+**What to expect**
+
+- All conversations open in this profile change account together.
+- The new account reads the conversation again without its prompt cache, so each
+  change costs some quota. An account with less than 5% to spend is not used.
+- An account with an unknown quota is not used.
+- After a failed change, that account is not tried again for five minutes.
+
+The profile only holds a copy of the current access token, without the refresh token.
+Each account's own profile still renews its sign-in, and the relay follows it. Keep
+these profiles enabled, and sign in or out there.
+
 ## Automatic decision loop
 
 Quota windows come from the provider. Quota Burn does not start, reset or extend

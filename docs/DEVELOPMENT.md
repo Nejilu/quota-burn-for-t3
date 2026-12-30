@@ -36,13 +36,14 @@ run real model or reset tests without authorization for that specific operation.
 | `server/native-engine.mjs` | Native goal ownership, monitoring, Stop and resume |
 | `server/t3.mjs`, `server/t3-compat.mjs` | T3 connection, protocol negotiation and normalization |
 | `server/gate.mjs`, `server/hook-token.mjs` | Decide which conversations wait, and authenticate hooks |
+| `server/shared.mjs` | Codex profiles shared by several accounts |
 | `server/providers.mjs` | Provider defaults and extra quota windows |
 | `server/codex.mjs`, `server/claude.mjs` | Quota/reset integrations |
 | `server/store.mjs` | SQLite persistence |
 | `server/index.mjs` | Local HTTP API and frontend serving |
 | `server/watchdog.mjs` | Independent supervision of native work |
 | `server/platform.mjs`, `server/http-config.mjs` | Platform paths, hosted authentication and origin policy |
-| `hooks/` | Self-contained hook client and installer, copied to the T3 host |
+| `hooks/` | Self-contained hook client, Codex relay and installer, copied to the T3 host |
 | `src/main.tsx`, `src/*.css` | React UI and themes |
 | `scripts/` | Windows/Linux process management, pairing, credentials and smoke checks |
 

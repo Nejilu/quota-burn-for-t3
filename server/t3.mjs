@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { createHash,randomUUID } from 'node:crypto';
 import { T3_ORIGIN,T3_HOME,T3_BINARY,ROOT,T3_TOKEN_FILE,CODEX_BINARY,CLAUDE_BINARY } from './paths.mjs';
 import { providers,antigravityWindow,antigravityModel } from './providers.mjs';
+import { sharedProfiles } from './shared.mjs';
 const execute=promisify(execFile);
 const hash=s=>createHash('sha256').update(s).digest('hex').slice(0,20);
 
@@ -19,7 +20,7 @@ export class T3Adapter {
   async rpc(tag,payload={}){const{ticket}=await this.http('/api/auth/websocket-ticket',{});const url=new URL('/ws',this.origin);url.protocol=url.protocol==='https:'?'wss:':'ws:';url.searchParams.set('wsTicket',ticket);url.searchParams.set('orchestrationProtocol',String(this.compatibility?.protocol||2));return new Promise((resolveResult,reject)=>{const ws=new WebSocket(url);let done=false;const finish=(v,e)=>{if(done)return;done=true;clearTimeout(timer);ws.close();e?reject(new Error(e)):resolveResult(v);};const timer=setTimeout(()=>finish(null,`T3: request timed out (${tag}).`),30000);ws.onopen=()=>ws.send(JSON.stringify({_tag:'Request',id:'1',tag,payload,headers:[]}));ws.onmessage=e=>{try{const f=JSON.parse(e.data);for(const frame of Array.isArray(f)?f:[f]){if(frame._tag==='Ping')ws.send(JSON.stringify({_tag:'Pong'}));if(frame._tag==='Exit'&&frame.requestId==='1')finish(frame.exit.value,frame.exit._tag==='Success'?null:`T3: operation rejected (${tag}).`);}}catch{finish(null,'T3: unreadable response.');}};ws.onerror=()=>finish(null,'T3: connection interrupted.');ws.onclose=()=>finish(null,'T3: connection closed.');});}
   async connect(refresh=true){const descriptor=await this.http('/.well-known/t3/environment',undefined,true);this.compatibility=negotiateT3(descriptor);this.descriptor=descriptor;let config=await this.rpc('server.getConfig');if(!Array.isArray(config?.providers)||!config.settings?.providerInstances)throw new Error('T3 provider catalog is incompatible.');if(refresh){for(const p of config.providers.filter(p=>providers[p.driver]&&p.enabled&&p.installed))await this.rpc('server.refreshProviders',{instanceId:p.instanceId,refreshModels:false});config=await this.rpc('server.getConfig');}this.rawConfig=config;await this.readShell();this.accounts=await this.normalize(config);return{descriptor,accounts:this.accounts,shell:this.shell};}
   async normalize(config) {
-    const groups = new Map();
+    const groups = new Map(), shared = [];
     for (const p of config.providers.filter(p => providers[p.driver] && p.enabled)) {
       const envelope = config.settings.providerInstances[p.instanceId] || {};
       const cfg = envelope.config || {};
@@ -53,6 +54,9 @@ export class T3Adapter {
       const instance = { id:p.instanceId,driver:p.driver,name:p.displayName || p.instanceId,
         models:(p.models || []).filter(m => !antigravity || antigravityModel(m)).map(m => ({id:m.slug,name:m.name,options:m.capabilities?.optionDescriptors || []})),
         home:antigravity?null:home,binary:antigravity?null:this.remote?(p.driver==='codex'?CODEX_BINARY:CLAUDE_BINARY):cfg.binaryPath || null,accountConfigPath,version:p.version,resetAllowed,installed:p.installed,nativeGoals:this.compatibility?.nativeGoals===true&&(p.slashCommands||[]).some(c=>c.name==='goal') };
+      // This profile changes account. It belongs to each of them and reports no quota of its own.
+      const members = p.driver === 'codex' && sharedProfiles(environment.QUOTA_BURN_ACCOUNTS);
+      if (members) { shared.push({...instance,home:null,binary:null,resetAllowed:false,shared:members}); continue; }
       const limits = {checkedAt:p.usageLimits?.checkedAt || p.checkedAt,session,weekly,extraWindows,
         resetCredits:p.usageLimits?.resetCredits || null,unavailable:p.usageLimits?.unavailable?.reason || null};
       const existing = groups.get(key);
@@ -68,6 +72,8 @@ export class T3Adapter {
         capabilities:{quotaWindows:true,resetCredits:!antigravity&&this.providerLocal&&(!this.remote||resetAllowed)&&(p.driver === 'codex' || process.platform !== 'darwin' && resetAllowed),detailedCredits:!antigravity&&this.providerLocal},
         defaultWindowWeeklyPoints:providers[p.driver].windowWeeklyPoints});
     }
+    for (const instance of shared) for (const account of groups.values())
+      if (account.instances.some(i => instance.shared.includes(i.id))) account.instances.push(instance);
     return [...groups.values()];
   }
   async validateFolder(path){

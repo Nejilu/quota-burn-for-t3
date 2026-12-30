@@ -4,6 +4,7 @@
 // transcripts. The agent continues when Quota Burn cannot be reached.
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { connect } from 'node:net';
 import { dirname,join,resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -11,21 +12,39 @@ const POLL_MS=3000,FIRST_TIMEOUT_MS=3000,TIMEOUT_MS=10000;
 // If Quota Burn disappears during a hold, continue after the known reset.
 const LOST_MS=1800000,AFTER_RESET_MS=600000;
 
-export async function runHook(provider,input,config,{fetcher=fetch,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}={}) {
+// A Codex profile shared by several accounts runs behind relay.mjs, which knows the
+// account in use and can change it.
+export function askRelay(address,message={},timeout=message.use?45000:2000) {
+  return new Promise((resolve,reject)=>{
+    let text='';const socket=connect(address);socket.setEncoding('utf8');
+    const timer=setTimeout(()=>socket.destroy(Error('Relay timeout')),timeout);
+    socket.on('connect',()=>socket.write(JSON.stringify(message)+'\n'));
+    socket.on('data',chunk=>{text+=chunk;});socket.on('error',error=>{clearTimeout(timer);reject(error);});
+    socket.on('close',()=>{clearTimeout(timer);try{resolve(JSON.parse(text));}catch(error){reject(error);}});
+  });
+}
+
+export async function runHook(provider,input,config,{fetcher=fetch,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now,relay=provider==='codex'?process.env.QUOTA_BURN_RELAY:'',ask=askRelay}={}) {
   const url=new URL('/hooks/gate',config.url);
   const session=provider==='antigravity'?input.conversationId:input.session_id;
   const root=provider==='antigravity'?input.rootConversationId:undefined;
   if(typeof session!=='string'||!session)return 'skipped';
-  const body=JSON.stringify({provider,session,root,id:randomUUID()});
-  let held=false,until=null,lostAt=null;
+  const id=randomUUID();
+  let held=false,until=null,lostAt=null,failed,switches=0;
   for(;;){
     try{
+      const account=relay?(await ask(relay).catch(()=>null))?.account:undefined;
+      const body=JSON.stringify({provider,session,root,id,account,failed});
       const response=await fetcher(url,{method:'POST',redirect:'error',body,signal:AbortSignal.timeout(held?TIMEOUT_MS:FIRST_TIMEOUT_MS),
         headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.token}`}});
       if(!response.ok)throw Error('Unavailable');
       const result=await response.json();
       if(result.hold!==true)return held?'resumed':'allowed';
-      held=true;lostAt=null;until=Number.isFinite(Date.parse(result.until))?Date.parse(result.until):null;
+      held=true;lostAt=null;until=Number.isFinite(Date.parse(result.until))?Date.parse(result.until):null;failed=undefined;
+      if(account&&result.account){
+        const change=await ask(relay,{use:result.account}).catch(()=>null);
+        if(change?.account===result.account){if(++switches<3)continue;}else failed=result.account;
+      }
     }catch{
       if(!held)return 'unreachable';
       lostAt??=now();

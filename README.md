@@ -126,6 +126,16 @@ Holding your own conversations is off by default. Enable it in the account polic
 **Resume now** releases one conversation. Sessions outside T3 are never held. See
 [Hooks](docs/CONFIGURATION.md#hooks) for details and a separate T3 server.
 
+## Share a T3 profile between Codex accounts
+
+With two or more ChatGPT accounts, one T3 profile can use them in turn. At the
+limit of one account, the hook holds the turn, the profile changes account, and the
+same turn continues. When every account is at its limit, it waits for the first reset.
+
+This needs T3 on Linux and the hook above. See
+[Shared Codex profile](docs/CONFIGURATION.md#shared-codex-profile) for the setup,
+its costs and a warning about OpenAI's terms.
+
 ## Scheduling
 
 | Mode | Behavior |
