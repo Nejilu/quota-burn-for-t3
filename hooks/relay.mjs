@@ -36,7 +36,10 @@ export async function readLogin(account) {
 }
 async function writePrivate(file,text) {
   const temp=`${file}.${process.pid}.tmp`;
-  await writeFile(temp,text,{mode:0o600});await chmod(temp,0o600);await rename(temp,file);
+  await writeFile(temp,text,{mode:0o600});await chmod(temp,0o600);
+  // On Windows, another process reading the file blocks the change for a moment.
+  for(let tries=0;;tries++)try{await rename(temp,file);return;}
+  catch(error){if(tries===20||!['EPERM','EACCES','EBUSY'].includes(error.code)){await rm(temp,{force:true});throw error;}await new Promise(r=>setTimeout(r,50));}
 }
 
 export class Relay {
