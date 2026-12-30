@@ -5,7 +5,7 @@ Versions tested on 29 and 30 December 2026: T3 0.1.18, Codex CLI 0.180.0, Claude
 
 ## Automated checks
 
-TypeScript validation, 143 automated tests and the production build. Run
+TypeScript validation, 148 automated tests and the production build. Run
 `npm.cmd run typecheck`, `npm.cmd test` and `npm.cmd run build`. The suite covers
 planner boundaries, weekly plans, policies and campaign caps, provider normalization, protocol
 compatibility, native ownership and Stop, hooks and holds, the shared Codex profile, the hook installer,

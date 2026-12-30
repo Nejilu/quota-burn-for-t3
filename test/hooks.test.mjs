@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fixture} from './support.mjs';
-import {conversationLimit} from '../server/gate.mjs';
+import {conversationLimit,Gate} from '../server/gate.mjs';
 import {HOLD_GRACE_MS,HOLD_TOOL_GRACE_MS} from '../server/native-engine.mjs';
 import {T3Adapter} from '../server/t3.mjs';
 import {plan} from '../server/planner.mjs';
@@ -134,6 +134,55 @@ test('personal conversations are held only when the account option is on, and ca
     f.engine.gate.release('mine');assert.equal((await mine(f)).hold,false);
     assert.throws(()=>f.engine.gate.release('mine'),/no longer on hold/);
   }finally{f.close();}
+});
+
+test('a manual pause waits whatever the quota, survives a restart and ends with Resume',async()=>{
+  const f=fixture();try{
+    manual(f);assert.equal((await mine(f)).hold,false);
+    f.engine.gate.pause('mine');assert.equal(f.engine.snapshot().pauses[0].id,'mine');assert.equal(f.engine.snapshot().holds.length,0);
+    assert.deepEqual(await mine(f),{hold:true,until:null});
+    const [row]=f.engine.snapshot().holds;assert.equal(row.pause,'manual');assert.equal(row.managed,false);assert.equal(row.instanceId,'i');assert.equal(row.accountId,'a');
+    f.engine.gate=new Gate(f.engine);assert.equal((await mine(f)).hold,true);
+    assert.throws(()=>f.engine.gate.autoResume('mine',true),/paused manually/);
+    f.engine.gate.release('mine');assert.equal(f.engine.snapshot().holds.length,0);assert.equal((await mine(f)).hold,false);
+    assert.equal(f.store.list('pauses').length,0);assert.equal(interrupts(f),0);assert.equal(messages(f).length,0);
+  }finally{f.close();}
+});
+
+test('Resume after a manual pause also passes a limit in progress, and never revives a pause on a stale reading',async()=>{
+  const f=fixture();try{
+    manual(f);f.engine.setPolicy('a',{holdConversations:true});f.a.session.usedPercent=98;
+    f.engine.gate.pause('mine');assert.deepEqual(await mine(f),{hold:true,until:f.a.session.resetsAt});
+    f.engine.gate.release('mine');assert.equal((await mine(f)).hold,false);
+    f.a.session.usedPercent=10;f.engine.gate.skipped.clear();f.engine.gate.pause('mine');await mine(f);
+    f.a.checkedAt=new Date(Date.now()-3600000).toISOString();f.engine.gate.release('mine');assert.equal((await mine(f)).hold,false);
+  }finally{f.close();}
+});
+
+test('without automatic resume a held conversation also waits after the reset',async()=>{
+  const f=fixture();try{
+    manual(f);f.engine.setPolicy('a',{holdConversations:true});
+    assert.throws(()=>f.engine.gate.autoResume('mine',false),/no longer on hold/);
+    f.a.session.usedPercent=98;await mine(f);f.engine.gate.autoResume('mine',false);
+    assert.equal((await mine(f)).until,f.a.session.resetsAt);assert.equal(f.engine.snapshot().holds[0].reason,'Session limit reached.');
+    f.a.session.usedPercent=0;assert.deepEqual(await mine(f),{hold:true,until:null});assert.equal(f.engine.snapshot().holds[0].pause,'keep');
+    f.engine.gate.autoResume('mine',true);assert.equal((await mine(f)).hold,false);
+  }finally{f.close();}
+});
+
+test('a pause ends with its turn, and only running conversations of the user can be paused',async()=>{
+  const f=fixture();try{
+    manual(f,{busy:false});assert.throws(()=>f.engine.gate.pause('mine'),/not running/);assert.throws(()=>f.engine.gate.pause('missing'),/not running/);
+    manual(f,{instance:'other'});assert.throws(()=>f.engine.gate.pause('mine'),/cannot be paused/);
+    manual(f);f.engine.gate.pause('mine');await f.engine.tick();assert.equal(f.store.list('pauses').length,1);
+    assert.equal((await mine(f,'limitping-session')).hold,false);
+    f.t3.shell.threads[0].session.status='ready';await f.engine.tick();assert.equal(f.store.list('pauses').length,0);
+    manual(f);assert.equal((await mine(f)).hold,false);
+  }finally{f.close();}
+  const g=fixture();try{
+    await g.launch();const id=g.engine.runs()[0].threadId;g.t3.shell.threads=[{id,title:'Goal',modelSelection:{instanceId:'i'},session:{status:'running'}}];
+    assert.throws(()=>g.engine.gate.pause(id),/goal instead/);
+  }finally{g.close();}
 });
 
 test('quota pings, terminals and idle conversations are never held',async()=>{

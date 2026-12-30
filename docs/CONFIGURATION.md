@@ -78,9 +78,20 @@ immediately. If the hook has answered but the turn does not reach it, Stop follo
 after 3 minutes, or 30 minutes while a tool runs or T3 waits for you. Time on hold
 does not count toward the goal's duration limit.
 
-**Your own conversations.** Enable **Hold my T3 conversations at the limit** in the
-account policy, with the session and weekly percentages to keep. An unknown quota
-never holds them. **Resume now** releases a conversation until the next window.
+**Your own conversations.** Use the **Conversations** page. It works in every
+automation mode, including Observation.
+
+| Control | Effect |
+| --- | --- |
+| Start / Stop | Turn automatic pauses on or off for the account. Stop also resumes the conversations held at a limit. |
+| Pause | Hold a running conversation at its next step, whatever the quota. |
+| Resume | Continue now. If a limit is reached, ignore it until its reset. |
+| Disable auto-resume | Keep a conversation paused after the reset, until you resume it. |
+
+**Start** is the same setting as **Hold my T3 conversations at the limit** in the
+account policy. An unknown quota never holds a conversation. A pause ends with its
+turn: if the answer finishes first, the pause is removed. Goals are paused from the
+**Goals** page.
 Claude and Antigravity can only wait before a tool, so an answer without tools
 finishes normally.
 

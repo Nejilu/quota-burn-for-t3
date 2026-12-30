@@ -10,7 +10,7 @@ import {T3Adapter} from '../server/t3.mjs';
 import {sharedProfiles} from '../server/shared.mjs';
 import {Relay,parseAccounts} from '../hooks/relay.mjs';
 import {askRelay,runHook} from '../hooks/hook.mjs';
-import {goalProfiles,primaryInstance,toggleProfile} from '../src/accounts.mjs';
+import {goalProfiles,primaryInstance,toggleProfile,conversations} from '../src/accounts.mjs';
 
 const later=h=>new Date(Date.now()+h*3600000).toISOString(),now=()=>new Date().toISOString();
 // Accounts A and B behind one profile named pool.
@@ -46,6 +46,19 @@ test('a single turn changes account too, outside the schedule of the other one',
     for(const id of ['a','b'])f.store.put('policies',{id,enabled:false,weeklyParts:[{share:100,when:'end',hours:0}]});
     await f.launch({single:true});await f.engine.pollRuns();assert.deepEqual(await f.ask('i'),{hold:false});
     f.a.session.usedPercent=96;await f.engine.pollRuns();assert.equal((await f.ask('i')).account,'j');assert.deepEqual(await f.ask('j'),{hold:false});assert.equal(f.stops(),0);
+  }finally{f.close();}
+});
+
+test('a manual pause in a shared profile waits without changing account, and shows once',async()=>{
+  const f=pair(),ask=account=>f.engine.gate.decide({provider:'codex',session:'my-session',id:'h',account});try{
+    f.threads.set('mine',{thread:{id:'mine',projectId:'repo',modelSelection:{instanceId:'pool'},activeProviderThreadId:'pt'},runs:[{id:'r',ordinal:1,status:'running'}],messages:[],nodes:[],providerThreads:[{id:'pt',goal:null,nativeThreadRef:{nativeId:'my-session'}}],providerTurns:[],runtimeRequests:[]});
+    f.t3.shell.threads=[{id:'mine',title:'My work',projectId:'repo',modelSelection:{instanceId:'pool'},session:{status:'running'}}];
+    const cards=()=>{const s=f.engine.snapshot();return goalProfiles(s.accounts).map(p=>conversations(s,p));};
+    assert.deepEqual(cards().map(c=>c.running.length),[0,0,1]);
+    f.a.session.usedPercent=98;f.engine.gate.pause('mine');assert.equal(cards()[2].running[0].pausing,true);
+    assert.deepEqual(await ask('i'),{hold:true,until:f.a.session.resetsAt});
+    assert.deepEqual(cards().map(c=>c.held.length),[0,0,1]);assert.equal(cards()[2].running.length,0);
+    f.a.session.usedPercent=0;f.engine.gate.release('mine');assert.deepEqual(await ask('i'),{hold:false});
   }finally{f.close();}
 });
 

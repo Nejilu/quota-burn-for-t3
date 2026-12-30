@@ -29,6 +29,15 @@ export function toggleProfile(accounts,selected,profile,checked) {
   return [...selected.filter(id => !profile.ids.includes(id) && instance(id)?.driver === profile.instance.driver && !instance(id).shared),profile.instance.id];
 }
 
+// Conversations of one profile: those T3 is running, and those a hook keeps waiting.
+export function conversations(state,profile,managed = []) {
+  const mine = id => profile.ids.includes(id);
+  const held = (state.holds || []).filter(h => mine(h.instanceId));
+  const running = (state.t3Threads || []).filter(t => t.busy && mine(t.instanceId) && !held.some(h => h.threadId === t.id))
+    .map(t => ({threadId:t.id,title:t.title || 'Conversation',projectId:t.projectId,managed:managed.includes(t.id),pausing:(state.pauses || []).some(p => p.id === t.id)}));
+  return {running,held};
+}
+
 export function accountLabel(account, accounts = []) {
   if (!account) return 'Account';
   const label = baseLabel(account);

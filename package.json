@@ -1,6 +1,6 @@
 {
-  "name": "quota-burn-for-t3",
-  "version": "0.5.0",
+  "name": "quotaburn",
+  "version": "0.6.0",
   "private": true,
   "description": "Quota-aware goals and conversation holds for T3 Code",
   "type": "module",
@@ -43,10 +43,10 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Nejilu/quota-burn-for-t3.git"
+    "url": "https://github.com/Nejilu/quotaburn.git"
   },
   "bugs": {
-    "url": "https://github.com/Nejilu/quota-burn-for-t3/issues"
+    "url": "https://github.com/Nejilu/quotaburn/issues"
   },
-  "homepage": "https://github.com/Nejilu/quota-burn-for-t3#readme"
+  "homepage": "https://github.com/Nejilu/quotaburn#readme"
 }

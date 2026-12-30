@@ -33,27 +33,67 @@ export function conversationLimit(account,policy,now=Date.now(),held=null){
   return hits.sort((a,b)=>Date.parse(b.until||0)-Date.parse(a.until||0))[0]||null;
 }
 
+// The limit behind a hold. A pause chosen by the user is not one.
+const heldLimit=(waiter,account)=>waiter?.accountId!==account.id?null:waiter.pause?waiter.limit:waiter;
+
 export class Gate {
-  constructor(engine){this.engine=engine;this.waiters=new Map();this.seen=new Map();this.sessions=new Map();this.missed=new Map();this.skipped=new Map();this.refused=new Map();}
+  constructor(engine){this.engine=engine;this.answered={};this.waiters=new Map();this.seen=new Map();this.sessions=new Map();this.missed=new Map();this.skipped=new Map();this.refused=new Map();}
   failed(source,now=Date.now()){return (this.refused.get(source)||0)>now;}
   live(now=Date.now()){for(const [id,w] of this.waiters)if(now-w.lastSeen>WAITER_TTL_MS)this.waiters.delete(id);return [...this.waiters.values()];}
   holding(runId){return this.live().some(w=>w.runId===runId);}
   lastSeen(runId){return this.seen.get(runId)||0;}
   // One row per conversation: parallel tool calls wait together.
   list(){const rows=new Map();for(const w of this.live()){const old=rows.get(w.threadId);if(!old||w.since<old.since)rows.set(w.threadId,w);}
-    return [...rows.values()].map(({threadId,title,projectId,accountId,runId,reason,until,since})=>({threadId,title,projectId,accountId,managed:!!runId,reason,until,since:new Date(since).toISOString()}));}
+    return [...rows.values()].map(({threadId,title,projectId,accountId,instanceId,runId,pause,reason,until,since})=>({threadId,title,projectId,accountId,instanceId,managed:!!runId,pause:pause||null,reason,until,since:new Date(since).toISOString()}));}
   release(threadId){
-    const held=this.live().filter(w=>w.threadId===threadId);
-    if(!held.length)throw new Error('This conversation is no longer on hold.');
+    const held=this.live().filter(w=>w.threadId===threadId),pause=this.engine.store.get('pauses',threadId);
+    if(!held.length&&!pause)throw new Error('This conversation is no longer on hold.');
     if(held.some(w=>w.runId))throw new Error('Pause or resume the goal instead.');
-    const until=Math.max(...held.map(w=>Date.parse(w.until)||0),Date.now()+60000);
-    this.skipped.set(threadId,until);
-    this.engine.store.log('hold',`Released: ${held[0].title}`,{threadId});
+    if(pause)this.engine.store.remove('pauses',threadId);
+    // Also ignore the limit in progress, until its reset.
+    const limits=held.map(w=>Date.parse(w.until)).filter(Number.isFinite);
+    if(held.length&&(!pause||limits.length))this.skipped.set(threadId,Math.max(...limits,Date.now()+60000));
+    for(const [id,w] of this.waiters)if(w.threadId===threadId)this.waiters.delete(id);
+    this.engine.store.log('hold',`${held.length?'Released':'Pause cancelled'}: ${held[0]?.title||pause.title}`,{threadId});
+  }
+  // The user's own pause, whatever the quota. The turn waits at its next step.
+  pause(threadId){
+    const {t3,store}=this.engine,thread=t3.shell?.threads?.find(t=>t.id===threadId),instanceId=thread?.modelSelection?.instanceId;
+    if(!isBusy(thread))throw new Error('This conversation is not running.');
+    if(this.engine.runs().some(r=>r.threadId===threadId&&activeStatuses.includes(r.status)))throw new Error('Pause or resume the goal instead.');
+    if(t3.compatibility?.protocol!==2||!this.engine.accounts().some(a=>a.instances.some(i=>i.id===instanceId)))throw new Error('This conversation cannot be paused.');
+    store.put('pauses',{id:threadId,kind:'manual',instanceId,title:thread.title||'Conversation',since:new Date().toISOString()});
+    this.skipped.delete(threadId);this.missed.clear();
+    store.log('hold',`Pause requested: ${thread.title||'Conversation'}`,{threadId});
+  }
+  // Without automatic resume, a conversation held at a limit also waits after the reset.
+  autoResume(threadId,enabled){
+    const {store}=this.engine,held=this.live().find(w=>w.threadId===threadId),pause=store.get('pauses',threadId);
+    if(!held)throw new Error('This conversation is no longer on hold.');
+    if(held.runId)throw new Error('Pause or resume the goal instead.');
+    if(pause?.kind==='manual')throw new Error('This conversation was paused manually. Resume it instead.');
+    if(enabled)store.remove('pauses',threadId);
+    else store.put('pauses',{id:threadId,kind:'keep',instanceId:held.instanceId,title:held.title,since:new Date().toISOString()});
+    store.log('hold',`Automatic resume ${enabled?'on':'off'}: ${held.title}`,{threadId});
+  }
+  // A pause belongs to one turn. Forget it once T3 reports that the turn ended.
+  prune(){
+    for(const p of this.engine.store.list('pauses')){
+      if(isBusy(this.engine.t3.shell?.threads?.find(t=>t.id===p.id))||this.live().some(w=>w.threadId===p.id))continue;
+      this.engine.store.remove('pauses',p.id);
+      this.engine.store.log('hold',`Turn ended, pause removed: ${p.title}`,{threadId:p.id});
+    }
+  }
+  paused(thread,limit){
+    const pause=this.engine.store.get('pauses',thread.threadId);if(!pause)return null;
+    const reason=pause.kind==='manual'?'Paused manually.':limit?.reason||'Automatic resume is off.';
+    return {...thread,pause:pause.kind,limit:limit||null,reason,until:limit?.until||null};
   }
 
   async decide({provider,session,root,id,account,failed}={}){
     const driver=drivers[provider],ids=[session,root].filter(v=>typeof v==='string'&&identifier.test(v)),now=Date.now();
     if(!driver||!ids.length||typeof id!=='string'||!identifier.test(id))return {hold:false};
+    this.answered[driver]=new Date(now).toISOString();
     const previous=this.waiters.get(id)||null;
     // Set when the conversation runs behind the relay: the account in use.
     const source=driver==='codex'&&typeof account==='string'&&identifier.test(account)?account:null;
@@ -87,7 +127,7 @@ export class Gate {
       const latest=this.engine.store.get('runs',run.id)||run;
       // While T3 processes a Stop, do not let one more model step through.
       const hold=latest.status==='interrupting'?{reason:latest.stopReason,until:null}:latest.hold;
-      const target={runId:run.id,threadId:run.threadId,title:run.projectName,projectId:null,accountId:latest.accountId};
+      const target={runId:run.id,threadId:run.threadId,instanceId:run.instanceId,title:run.projectName,projectId:null,accountId:latest.accountId};
       if(hold)return {...target,reason:hold.reason,until:hold.until||null};
       const wanted=source&&sharedAccounts(this.engine.accounts(),run.instanceId).find(m=>m.account.id===latest.accountId)?.source;
       if(wanted&&wanted!==source)return {...target,reason:'Changing account.',until:null,...(this.failed(wanted,now)?{}:{use:wanted})};
@@ -105,26 +145,32 @@ export class Gate {
     const engine=this.engine;
     const limited=engine.accounts().filter(a=>driverOf(a)===driver).map(a=>{
       const policy=engine.policy(a.id);
-      return policy.holdConversations&&{account:a,limit:conversationLimit(a,policy,now,previous?.accountId===a.id?previous:null)};
+      return policy.holdConversations&&{account:a,limit:conversationLimit(a,policy,now,heldLimit(previous,a))};
     }).filter(x=>x?.limit);
-    if(!limited.length)return null;
-    const thread=await this.thread(ids,limited.flatMap(x=>x.account.instances.map(i=>i.id)),now);
-    if(!thread||(this.skipped.get(thread.threadId)||0)>now)return null;
-    const hit=limited.find(x=>x.account.instances.some(i=>i.id===thread.instanceId));
-    return hit?{threadId:thread.threadId,title:thread.title,projectId:thread.projectId,accountId:hit.account.id,reason:hit.limit.reason,until:hit.limit.until}:null;
+    const own=engine.accounts().filter(a=>driverOf(a)===driver).flatMap(a=>a.instances.map(i=>i.id));
+    const pauses=engine.store.list('pauses').map(p=>p.instanceId).filter(id=>own.includes(id));
+    if(!limited.length&&!pauses.length)return null;
+    const thread=await this.thread(ids,[...limited.flatMap(x=>x.account.instances.map(i=>i.id)),...pauses],now);
+    if(!thread)return null;
+    const uses=a=>a.instances.some(i=>i.id===thread.instanceId),hit=limited.find(x=>uses(x.account));
+    const target={...thread,accountId:hit?.account.id||engine.accounts().find(uses)?.id||null},paused=this.paused(target,hit?.limit);
+    if(paused)return paused;
+    return hit&&!((this.skipped.get(thread.threadId)||0)>now)?{...target,reason:hit.limit.reason,until:hit.limit.until}:null;
   }
   // Several accounts share this profile. At the limit of the account in use, continue
   // on another one, or wait for the first reset when none has quota left.
   async shared(ids,source,previous,now){
-    const engine=this.engine,accounts=engine.accounts(),limit=a=>conversationLimit(a,engine.policy(a.id),now,previous?.accountId===a.id?previous:null);
+    const engine=this.engine,accounts=engine.accounts(),limit=a=>conversationLimit(a,engine.policy(a.id),now,heldLimit(previous,a));
     const current=accounts.find(a=>a.instances.some(i=>i.id===source)),reached=current&&limit(current);
-    if(!reached)return null;
+    if(!current||!reached&&!engine.store.list('pauses').length)return null;
     const thread=await this.thread(ids,current.instances.filter(i=>i.shared).map(i=>i.id),now);
-    if(!thread||(this.skipped.get(thread.threadId)||0)>now)return null;
+    if(!thread)return null;
+    const target={...thread,accountId:current.id},paused=this.paused(target,reached);
+    if(paused)return paused;
+    if(!reached||(this.skipped.get(thread.threadId)||0)>now)return null;
     const others=sharedAccounts(accounts,thread.instanceId).filter(m=>m.account!==current&&m.account.authStatus==='authenticated'&&!this.failed(m.source,now))
       .map(m=>({...m,policy:engine.policy(m.account.id),limit:limit(m.account)})).filter(m=>!m.policy.paused&&recent(m.account,now));
     const next=others.filter(m=>!m.limit&&sessionRoom(m.account,m.policy.holdSession)>=SWITCH_ROOM).sort((a,b)=>sessionRoom(b.account,b.policy.holdSession)-sessionRoom(a.account,a.policy.holdSession))[0];
-    const target={threadId:thread.threadId,title:thread.title,projectId:thread.projectId,accountId:current.id};
     return next?{...target,reason:'Changing account.',until:null,use:next.source}:{...target,reason:reached.reason,until:earliest(reached.until,...others.map(m=>m.limit?.until))};
   }
   // Only conversations T3 is running qualify: other uses of the same CLI home,

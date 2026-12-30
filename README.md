@@ -38,8 +38,8 @@ T3, Codex CLI and Claude Code are installed as local dependencies; global CLI
 installations are left alone.
 
 ```powershell
-git clone https://github.com/Nejilu/quota-burn-for-t3.git
-cd quota-burn-for-t3
+git clone https://github.com/Nejilu/quotaburn.git
+cd quotaburn
 npm.cmd ci
 npm.cmd run build
 ```
@@ -58,8 +58,8 @@ Minimal systems also need `libatomic1` and CA certificates. The launcher selects
 the matching bundled T3/Codex binaries.
 
 ```sh
-git clone https://github.com/Nejilu/quota-burn-for-t3.git
-cd quota-burn-for-t3
+git clone https://github.com/Nejilu/quotaburn.git
+cd quotaburn
 npm ci
 npm run build
 npm exec -- codex login
@@ -122,9 +122,11 @@ your other settings. Codex asks you to approve a new hook: run `codex`, then
 | Session quota | Held | Held if enabled for the account |
 | Weekly quota | Stopped, then replanned | Held if enabled for the account |
 
-Holding your own conversations is off by default. Enable it in the account policy;
-**Resume now** releases one conversation. Sessions outside T3 are never held. See
-[Hooks](docs/CONFIGURATION.md#hooks) for details and a separate T3 server.
+The **Conversations** page controls your own T3 conversations, without any goal or
+campaign. For each account, set the 5-hour and weekly thresholds and click **Start**.
+You can also **Pause** or **Resume** a running conversation at any time, or keep one
+paused after the reset. Automatic pauses are off by default. Sessions outside T3 are
+never held. See [Hooks](docs/CONFIGURATION.md#hooks) for details and a separate T3 server.
 
 ## Share a T3 profile between Codex accounts
 
