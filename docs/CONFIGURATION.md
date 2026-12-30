@@ -2,7 +2,7 @@
 
 ## Accounts and connection
 
-Quota Burn discovers enabled provider instances through T3, locally or remotely. Instances with
+Quotaburn discovers enabled provider instances through T3, locally or remotely. Instances with
 the same account identity are grouped within their provider. Each provider keeps
 its own budget. Other clients using the same subscription consume the
 same quota, including clients on another machine.
@@ -22,7 +22,7 @@ is no priority queue or fallback to another saved goal when it finishes.
    its binary path to the local `node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe`.
 2. Run **Connect-Claude.cmd** and complete subscription sign-in in your browser.
    The launcher uses the default `claudeAgent` instance's configuration directory.
-3. Refresh Quota Burn and verify both windows before enabling automation.
+3. Refresh Quotaburn and verify both windows before enabling automation.
 
 For custom instances, authenticate using the same CLI binary and configuration
 directory as that instance. The launcher handles only the default instance.
@@ -38,18 +38,18 @@ This may delay work unnecessarily.
 
 1. In T3, open **Settings → Providers**, add Antigravity, install it and sign in
    with Google. Allow usage access so that T3 can read the quotas.
-2. Refresh Quota Burn and check the Gemini windows.
+2. Refresh Quotaburn and check the Gemini windows.
 
-T3 reads the quotas with Antigravity's own command. Quota Burn uses T3 only: it
+T3 reads the quotas with Antigravity's own command. Quotaburn uses T3 only: it
 does not read Google credentials or call Google. Only Gemini windows and models
 are used. Antigravity has no reset credits.
 
-T3 clears an Antigravity goal when its turn is stopped. After a Stop, Quota Burn
+T3 clears an Antigravity goal when its turn is stopped. After a Stop, Quotaburn
 sends a minimal `Continue.` in the same conversation.
 
 ## Hooks
 
-A hook is a command that the agent runs before its next step. Quota Burn's hook
+A hook is a command that the agent runs before its next step. Quotaburn's hook
 asks the local service whether to wait. It sends the conversation identifier only:
 no prompt, tool argument or transcript.
 
@@ -73,7 +73,7 @@ them with links to the main Codex home.
 
 **Managed goals.** The session reserve, a stale or unreadable quota and other
 manual work hold the turn. The weekly reserve, a pause, a campaign end and safety
-checks still use Stop. If no hook has answered during a run, Quota Burn uses Stop
+checks still use Stop. If no hook has answered during a run, Quotaburn uses Stop
 immediately. If the hook has answered but the turn does not reach it, Stop follows
 after 3 minutes, or 30 minutes while a tool runs or T3 waits for you. Time on hold
 does not count toward the goal's duration limit.
@@ -96,11 +96,11 @@ Claude and Antigravity can only wait before a tool, so an answer without tools
 finishes normally.
 
 **After a session reset.** Claude Code can repeat its last reading for 20 minutes or
-more. One minute after the announced reset, Quota Burn treats the session as new and
+more. One minute after the announced reset, Quotaburn treats the session as new and
 continues. After an hour without a new reading, the quota is unknown again. A new
 week always needs a new reading before managed work continues.
 
-If Quota Burn is unreachable, agents continue normally. A turn already on hold
+If Quotaburn is unreachable, agents continue normally. A turn already on hold
 waits up to 30 minutes, and at least 10 minutes past the known reset.
 
 ## Shared Codex profile
@@ -127,7 +127,7 @@ be treated that way, and could put these accounts at risk.
    | Environment variable `QUOTA_BURN_ACCOUNTS` | `codex=/home/me/.codex,second=/home/me/.codex-second` |
 
    The variable lists each account's T3 profile ID and Codex home. Do not mark it as
-   secret: Quota Burn reads the profile IDs from it.
+   secret: Quotaburn reads the profile IDs from it.
 4. Approve the hook for the new folder:
    `CODEX_HOME=/home/me/.codex-shared codex --no-daemon`, then `/hooks`.
 
@@ -158,7 +158,7 @@ these profiles enabled, and sign in or out there.
 
 ## Automatic decision loop
 
-Quota windows come from the provider. Quota Burn does not start, reset or extend
+Quota windows come from the provider. Quotaburn does not start, reset or extend
 the five-hour window itself.
 
 The scheduler checks managed work every two seconds and refreshes provider quotas
@@ -208,7 +208,7 @@ Set it in the account policy. A plan has 1 to 10 shares of the weekly quota:
 | Before the weekly reset | As late as possible, using the calculation above. |
 
 - Shares add up and follow the account's real usage. With 30% at the start and 20%
-  after two days, Quota Burn stops at 30% used, then continues to 50% after two days.
+  after two days, Quotaburn stops at 30% used, then continues to 50% after two days.
   Your own usage counts, so a share you already used is not started.
 - A share still waits for session quota, and **Weekly quota to keep** still applies.
 - When a share is used, the goal stops and continues with the next share.
@@ -223,7 +223,7 @@ The default is one share of 100% before the weekly reset.
 
 On supported T3 protocol 2 providers, the saved text is sent as `/goal <text>`.
 No generic instruction or continuation paragraph is appended. Native providers
-continue their own phases; Quota Burn does not send a prompt after every phase.
+continue their own phases; Quotaburn does not send a prompt after every phase.
 
 To stop managed work, the adapter sends T3 **`run.interrupt` with `holdQueue: true`**
 for the owned run. Pausing goal metadata alone is insufficient. Codex resumes
@@ -242,7 +242,7 @@ Limits are monitored and may be overshot between checks. The internal retry back
 is unrelated to the provider's five-hour window.
 
 T3's global **`autoResumeLimitedThreads` must be off**. Before managed work starts,
-Quota Burn also sets **`continueThreadsAfterServerUpdate: false` on the selected T3
+Quotaburn also sets **`continueThreadsAfterServerUpdate: false` on the selected T3
 project**. This affects restart recovery for manual chats in that project too.
 Other projects and the global restart preference are preserved.
 

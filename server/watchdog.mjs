@@ -25,12 +25,12 @@ export async function enforceGuard(store,t3){
     if(!owns.size)continue;
     store.put('settings',{...store.settings(),mode:'paused'});
     const project=store.get('projects',run.projectId);
-    if(project)store.put('projects',{...project,state:'paused',reason:'Quota Burn watchdog stopped unsupervised work.'});
+    if(project)store.put('projects',{...project,state:'paused',reason:'Quotaburn watchdog stopped unsupervised work.'});
     const driver=t3.accounts.find(a=>a.instances.some(i=>i.id===run.instanceId))?.driver;
     if(!isBusy(thread)&&(thread.goal?.status!=='active'||driver==='claudeAgent')){
-      store.put('runs',{...run,status:'interrupted',endedAt:new Date().toISOString(),stopReason:'Quota Burn watchdog confirmed work stopped.'});continue;
+      store.put('runs',{...run,status:'interrupted',endedAt:new Date().toISOString(),stopReason:'Quotaburn watchdog confirmed work stopped.'});continue;
     }
-    await stopNativeRun.call(engine,run,'Quota Burn watchdog stopped unsupervised work.');
+    await stopNativeRun.call(engine,run,'Quotaburn watchdog stopped unsupervised work.');
   }
 }
 

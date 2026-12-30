@@ -57,7 +57,7 @@ unreachable T3 or changed ownership can delay or prevent acknowledgement.
 
 | Location | Contents |
 | --- | --- |
-| `.runtime/pilot/` | Quota Burn SQLite database, locks, hook token and installed hook client |
+| `.runtime/pilot/` | Quotaburn SQLite database, locks, hook token and installed hook client |
 | `.runtime/t3/` | Local T3 configuration and conversations |
 | `.runtime/*.log` | Private service logs |
 | Codex home (`CODEX_HOME` or the user's `.codex`) | Existing Codex authentication |
@@ -68,7 +68,7 @@ existing installations. Renaming the application does not create a new database.
 Existing browser theme preferences are also retained. No credentials are copied
 into the repository.
 
-For a consistent backup, stop Quota Burn, then copy `.runtime/pilot/` including any
+For a consistent backup, stop Quotaburn, then copy `.runtime/pilot/` including any
 SQLite `-wal` and `-shm` files. Stop T3 separately before backing up its state.
 Restore only while stopped; start in Observation mode and check conversations
 before enabling automation. Configuration export is private, has no import UI

@@ -14,5 +14,5 @@ try{
   const login=spawnSync(instance.binary||CLAUDE_BINARY,['auth','login'],{cwd:ROOT,env,stdio:'inherit'});
   if(login.error||login.status!==0)throw Error('Claude sign-in was not completed.');
   await t3.connect(true);
-  console.log('Claude provider refreshed. Open Quota Burn and click Refresh.');
+  console.log('Claude provider refreshed. Open Quotaburn and click Refresh.');
 }catch(e){console.error(e.message);process.exitCode=1;}finally{await t3.close();}

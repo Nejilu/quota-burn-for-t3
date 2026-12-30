@@ -1,6 +1,6 @@
 // Compatibility bridge for the Claude banked-reset response contract; no release pin.
 // Quotas and inference stay in T3. Only credit reads and explicitly authorized
-// redemption use this bridge, so Quota Burn can persist its own idempotency key.
+// redemption use this bridge, so Quotaburn can persist its own idempotency key.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 const origin = 'https://api.anthropic.com';

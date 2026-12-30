@@ -21,7 +21,7 @@ const sameGoal=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.trim()===b.tri
 
 export async function launchV2(project,account,campaign,{single=false}={}) {
   this.validateModel(project);
-  if(this.requireWatchdog){const guard=this.store.get('watchdog','global');if(!guard||Date.now()-Date.parse(guard.checkedAt)>15000)throw new Error('Quota Burn watchdog is not ready.');try{if(process.env.QP_WATCHDOG_MODE!=='external')process.kill(guard.pid,0);}catch{throw new Error('Quota Burn watchdog is not running.');}}
+  if(this.requireWatchdog){const guard=this.store.get('watchdog','global');if(!guard||Date.now()-Date.parse(guard.checkedAt)>15000)throw new Error('Quotaburn watchdog is not ready.');try{if(process.env.QP_WATCHDOG_MODE!=='external')process.kill(guard.pid,0);}catch{throw new Error('Quotaburn watchdog is not running.');}}
   const instance=account.instances.find(i=>project.instanceIds.includes(i.id));
   if(!instance)throw new Error('Account not allowed for this goal.');
   const native=!single;
@@ -37,7 +37,7 @@ export async function launchV2(project,account,campaign,{single=false}={}) {
     const previous=project.lastSentMessages?.[instance.id];
     const human=thread.messages.filter(m=>m.role==='user'&&(!m.createdBy||m.createdBy==='user')).at(-1);
     if(previous&&human?.id!==previous){project.state='paused';project.reason='Human intervention in T3.';this.store.put('projects',project);throw new Error(project.reason);}
-    if(thread.goal&&!sameGoal(thread.goal.objective,project.nativeObjectives?.[instance.id]))throw new Error('This native goal is not owned by Quota Burn. Use a dedicated conversation.');
+    if(thread.goal&&!sameGoal(thread.goal.objective,project.nativeObjectives?.[instance.id]))throw new Error('This native goal is not owned by Quotaburn. Use a dedicated conversation.');
   }
   const objective=project.goal;
   const resumes=native&&thread?.goal&&sameGoal(thread.goal.objective,objective)&&thread.goal.status!=='complete';
@@ -186,7 +186,7 @@ export async function pollNativeRun(run,{changed=false}={}) {
   const guardAbsent=this.requireWatchdog&&(!guard||!Number.isFinite(Date.parse(guard.checkedAt))||Date.now()-Date.parse(guard.checkedAt)>15000);
   const unsafeRecovery=this.t3.rawConfig?.settings?.autoResumeLimitedThreads===true;
   let reason=run.stopReason;
-  if(!reason){reason=repeated?'Three identical native summaries: check progress.':prohibited?'Managed work paused.':guardAbsent?'Quota Burn watchdog unavailable.':unsafeRecovery?'Disable automatic usage-limit recovery in T3.':expired?'Maximum native turn duration reached.':stale?'Quotas have been unavailable for too long.':campaignStopped?(c?.reason||'Campaign stopped.'):limit?(a?.unavailable||(shareUsed?'Weekly share used.':'Quota reserve reached.')):turnsLimited?'Native turn limit reached.':otherWork?'Manual work takes priority.':refused?'Could not change account.':null;}
+  if(!reason){reason=repeated?'Three identical native summaries: check progress.':prohibited?'Managed work paused.':guardAbsent?'Quotaburn watchdog unavailable.':unsafeRecovery?'Disable automatic usage-limit recovery in T3.':expired?'Maximum native turn duration reached.':stale?'Quotas have been unavailable for too long.':campaignStopped?(c?.reason||'Campaign stopped.'):limit?(a?.unavailable||(shareUsed?'Weekly share used.':'Quota reserve reached.')):turnsLimited?'Native turn limit reached.':otherWork?'Manual work takes priority.':refused?'Could not change account.':null;}
   // Never infer completion from the end of one phase: native goals own their lifecycle.
   const goalWorking=run.native&&thread.goal?.status==='active'&&working;
   const mustStop=run.stopReason||repeated||prohibited||guardAbsent||unsafeRecovery||expired||campaignStopped||turnsLimited||spent&&!waiting.length;

@@ -21,7 +21,7 @@ use the installed platform binaries and SIGTERM for verified owned process group
 They check executable, arguments and process start identity before stopping.
 `burn:stop` requests Stop for managed work before terminating the service.
 
-Defaults remain T3 on `127.0.0.1:3773` and Quota Burn on `127.0.0.1:4317`.
+Defaults remain T3 on `127.0.0.1:3773` and Quotaburn on `127.0.0.1:4317`.
 Native launchers start services in the background. For a system service use
 `node server/index.mjs` in the foreground with a service manager.
 
@@ -49,7 +49,7 @@ restart protection and folder validation. It does not grant a terminal or
 filesystem-write scope. Protect the file: this is a credential with control over
 T3 work, not a read-only dashboard token.
 
-Securely copy the credential to the Quota Burn machine. Configure:
+Securely copy the credential to the Quotaburn machine. Configure:
 
 ```sh
 export QP_T3_ORIGIN=http://t3-private:3773
@@ -78,7 +78,7 @@ account policies and database paths.
 ### Hooks on the T3 host
 
 Hooks run beside the agents, so install them on the **T3 host**. Copy the `hooks/`
-folder and the `hook-token` file from Quota Burn's data directory, then run as the
+folder and the `hook-token` file from Quotaburn's data directory, then run as the
 T3 user:
 
 ```sh
@@ -98,7 +98,7 @@ Its CLI must support scoped sessions and protocol 2 folder metadata. Prepare
 ```sh
 npm run access:password -- .runtime/secrets/access-password
 cp .env.example .env
-# Edit .env: private T3 address, browser T3 address, Quota Burn public origin.
+# Edit .env: private T3 address, browser T3 address, Quotaburn public origin.
 docker compose up -d --build
 ```
 
@@ -106,7 +106,7 @@ On Windows use `npm.cmd` and copy `.env.example` with Explorer or PowerShell.
 `.env` is read by Compose; native npm scripts use their process environment.
 The generated access password is stored only in its private file; sign in with
 username **admin** and that password when the browser requests authentication.
-Password changes take effect after restarting Quota Burn.
+Password changes take effect after restarting Quotaburn.
 
 The image runs as UID/GID 1000. Private files/directories must be readable and
 traversable by that user; preserve restrictive permissions rather than making
@@ -130,7 +130,7 @@ Run one worker and one watchdog against a data volume; do not scale replicas.
 Use the same `QP_DATA_DIR` path in both containers. Back up while both are stopped;
 do not remove the data volume when upgrading.
 
-For a T3 service in another Compose stack, attach Quota Burn and its watchdog to
+For a T3 service in another Compose stack, attach Quotaburn and its watchdog to
 the same private Docker network and use T3's service name. `host.docker.internal`
 is an alternative only when the host exposes a reachable T3 listener; a Linux
 host's loopback-only listener is not reachable through its bridge gateway.
@@ -167,7 +167,7 @@ work even when Git repository identity is unavailable across machines.
 Detailed reset credits/redemption still use provider-specific local bridges.
 The default remote image disables these controls. They become available only
 with `QP_PROVIDER_ACCESS=local` and matching provider-home paths, explicitly
-configured in T3. Bind those homes at the same absolute paths in Quota Burn;
+configured in T3. Bind those homes at the same absolute paths in Quotaburn;
 no workspace or T3-database mount is needed. The image includes matching CLI
 binaries (`QP_CODEX_BINARY`, `QP_CLAUDE_BINARY` overrides are also available). Codex may
 refresh its own authentication, so its home needs the appropriate write access.

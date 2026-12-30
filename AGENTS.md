@@ -1,6 +1,6 @@
-# Quota Burn development
+# Quotaburn development
 
-Quota Burn supports native Windows/Linux and a separate Linux container.
+Quotaburn supports native Windows/Linux and a separate Linux container.
 Read README.md, docs/DEVELOPMENT.md and docs/PORTABILITY.md first.
 
 - Develop against local T3 at http://127.0.0.1:3773. VPS deployment is a later step.

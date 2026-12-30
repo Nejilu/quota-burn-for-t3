@@ -74,7 +74,7 @@ async function rpc(token, tag, payload) {
 }
 
 async function withSession(action) {
-  const session = JSON.parse(cli(['auth', 'session', 'issue', '--base-dir', baseDir, '--ttl', '5m', '--label', 'Quota Burn local verification', '--json']));
+  const session = JSON.parse(cli(['auth', 'session', 'issue', '--base-dir', baseDir, '--ttl', '5m', '--label', 'Quotaburn local verification', '--json']));
   try { return await action(session.token); }
   finally { cli(['auth', 'session', 'revoke', session.sessionId, '--base-dir', baseDir]); }
 }
@@ -142,7 +142,7 @@ async function check() {
     let shell = await request('/api/orchestration/shell', token);
     let project = shell.projects.find((p) => sameWorkspace(p.workspaceRoot,root));
     if (!project) {
-      await (wireProtocol===2 ? ((command)=>rpc(token,'projects.mutate',command)) : ((command)=>request('/api/orchestration/dispatch',token,command)))({ type: 'project.create', commandId: randomUUID(), projectId: 'quota-burn', title: 'Quota Burn', workspaceRoot: root, createdAt: new Date().toISOString() });
+      await (wireProtocol===2 ? ((command)=>rpc(token,'projects.mutate',command)) : ((command)=>request('/api/orchestration/dispatch',token,command)))({ type: 'project.create', commandId: randomUUID(), projectId: 'quota-burn', title: 'Quotaburn', workspaceRoot: root, createdAt: new Date().toISOString() });
       shell = await request('/api/orchestration/shell', token);
       project = shell.projects.find((p) => p.id === 'quota-burn');
     }

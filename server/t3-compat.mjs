@@ -1,7 +1,7 @@
 // Release numbers are informational. Wire contracts determine compatibility.
 export function negotiateT3(descriptor) {
   const protocol = descriptor?.orchestrationProtocolVersion;
-  if (![1, 2].includes(protocol)) throw new Error(`T3 protocol ${protocol ?? 'unknown'} is unsupported. Quota Burn is stopped; no work was submitted.`);
+  if (![1, 2].includes(protocol)) throw new Error(`T3 protocol ${protocol ?? 'unknown'} is unsupported. Quotaburn is stopped; no work was submitted.`);
   return { protocol, serverVersion: descriptor.serverVersion || 'unknown', nativeGoals: protocol === 2 };
 }
 

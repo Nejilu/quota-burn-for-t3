@@ -1,4 +1,4 @@
-// Installs or removes the agent hooks for a Quota Burn running on this machine.
+// Installs or removes the agent hooks for a Quotaburn running on this machine.
 import { spawnSync } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';

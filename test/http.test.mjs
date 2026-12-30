@@ -13,7 +13,7 @@ test('local HTTP API rejects cross-site requests and commands without session/CS
   const base=resolve(ROOT,'.runtime','http-tests'),dir=join(base,randomUUID());await mkdir(dir,{recursive:true});
   const child=spawn(process.execPath,[join(ROOT,'server','index.mjs')],{cwd:ROOT,env:{...process.env,QP_WATCHDOG_ENABLED:'0',QP_PORT:String(port),QP_DATA_DIR:dir,QP_T3_ORIGIN:'http://127.0.0.1:9'},windowsHide:true,stdio:['ignore','pipe','pipe']});
   try{
-    await new Promise((r,j)=>{const timer=setTimeout(()=>j(Error('HTTP test startup timeout')),60000);child.stdout.on('data',b=>{if(b.toString().includes('Quota Burn V2')){clearTimeout(timer);r();}});child.once('error',j);child.once('exit',()=>j(Error('Server exited before ready')));});
+    await new Promise((r,j)=>{const timer=setTimeout(()=>j(Error('HTTP test startup timeout')),60000);child.stdout.on('data',b=>{if(b.toString().includes('Quotaburn V2')){clearTimeout(timer);r();}});child.once('error',j);child.once('exit',()=>j(Error('Server exited before ready')));});
     const origin=`http://127.0.0.1:${port}`;
     assert.equal((await fetch(origin+'/api/state')).status,401);
     assert.equal((await fetch(origin+'/api/bootstrap',{headers:{Origin:'https://other.example'}})).status,403);

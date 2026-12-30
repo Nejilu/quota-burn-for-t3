@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Adds one Quota Burn hook per agent and keeps every other setting.
+// Adds one Quotaburn hook per agent and keeps every other setting.
 // Codex asks the user to approve a new hook; this installer never does it.
 import { chmod,copyFile,mkdir,readFile,readdir,realpath,rename,writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -41,7 +41,7 @@ export async function install({dir,url,token,codex=[],claude=[],antigravity=[],r
     await writeFile(temp,text,mode?{mode}:{});if(mode)await chmod(temp,mode);await rename(temp,target);
   };
   if(!remove){
-    if(!/^https?:\/\//.test(url||'')||!/^[a-f0-9]{64}$/.test(token||''))throw Error('A Quota Burn URL and hook token are required.');
+    if(!/^https?:\/\//.test(url||'')||!/^[a-f0-9]{64}$/.test(token||''))throw Error('A Quotaburn URL and hook token are required.');
     await save(join(dir,'hook.json'),JSON.stringify({url,token})+'\n',0o600);
     if(resolve(source)!==resolve(dir)){
       await save(script,await readFile(join(source,'hook.mjs'),'utf8'));

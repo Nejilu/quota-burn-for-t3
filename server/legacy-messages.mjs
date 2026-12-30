@@ -85,8 +85,8 @@ const messages=[
     "Session reserve reached; waiting for the next reset."
   ],
   [
-    "Quota Burn fonctionne déjà pour cette base de données.",
-    "Quota Burn is already running for this database."
+    "Quotaburn fonctionne déjà pour cette base de données.",
+    "Quotaburn is already running for this database."
   ],
   [
     "Un message humain a été ajouté depuis le dernier tour.",
@@ -101,8 +101,8 @@ const messages=[
     "Resolve the uncertain submission in the activity log first."
   ],
   [
-    "Rechargez Quota Burn pour ouvrir une session locale.",
-    "Reload Quota Burn to open a local session."
+    "Rechargez Quotaburn pour ouvrir une session locale.",
+    "Reload Quotaburn to open a local session."
   ],
   [
     "Version T3 non validée : 0.0.45 / protocole 1 requis.",
@@ -265,8 +265,8 @@ const messages=[
     "Weekly reserve reached."
   ],
   [
-    "Quota Burn — objectif durable",
-    "Quota Burn — persistent goal"
+    "Quotaburn — objectif durable",
+    "Quotaburn — persistent goal"
   ],
   [
     "Reconnectez ce compte dans T3.",
@@ -445,6 +445,6 @@ const messages=[
     "Method not allowed."
   ]
 ];
-export function englishMessage(value){if(typeof value!=="string")return value;value=value.replaceAll('Quota Pilot','Quota Burn');for(const [old,text] of messages)value=value.replaceAll(old,text);return value.replace(/^Tour ([\w-]+) : /,"Turn $1: ").replace(/^Mode : /,"Mode: ").replace(/ : reprise\.$/,": resumed.");}
+export function englishMessage(value){if(typeof value!=="string")return value;value=value.replace(/Quota (?:Pilot|Burn)/g,'Quotaburn');for(const [old,text] of messages)value=value.replaceAll(old,text);return value.replace(/^Tour ([\w-]+) : /,"Turn $1: ").replace(/^Mode : /,"Mode: ").replace(/ : reprise\.$/,": resumed.");}
 
 export function englishRecord(record){const view={...record};for(const key of ['reason','error','stopReason','message'])if(typeof view[key]==='string')view[key]=englishMessage(view[key]);return view;}

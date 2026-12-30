@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs Codex for one T3 profile that several ChatGPT accounts share. T3 uses this
-// file as the profile's Codex binary. Between two model requests, the Quota Burn
+// file as the profile's Codex binary. Between two model requests, the Quotaburn
 // hook can ask it to change account: the running turn continues.
 //
 // QUOTA_BURN_ACCOUNTS  T3 profile and Codex home of each account, for example
@@ -159,8 +159,8 @@ async function main() {
   const child=spawn(codex,args,{detached:group,stdio:serves?['pipe','pipe','inherit']:'inherit',env:{...process.env,...(serves?{QUOTA_BURN_RELAY:relay.address}:{})}});
   if(serves)relay.attach(child,process.stdin,process.stdout);
   for(const signal of ['SIGINT','SIGTERM','SIGHUP'])process.on(signal,()=>{try{group?process.kill(-child.pid,signal):child.kill(signal);}catch{/* Already stopped. */}});
-  const code=await new Promise(done=>{child.on('error',()=>{console.error('Quota Burn: could not start Codex.');done(1);});child.on('close',(value,signal)=>done(value??(signal?1:0)));});
+  const code=await new Promise(done=>{child.on('error',()=>{console.error('Quotaburn: could not start Codex.');done(1);});child.on('close',(value,signal)=>done(value??(signal?1:0)));});
   await relay.close();
   process.stdout.write('',()=>process.exit(code));
 }
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(`Quota Burn: ${error.message}`);process.exit(1);});
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(`Quotaburn: ${error.message}`);process.exit(1);});

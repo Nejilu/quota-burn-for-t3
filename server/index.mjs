@@ -18,7 +18,7 @@ import { DATA,ROOT,VERSION } from './paths.mjs';
 const access=await httpConfig(),{port,origin}=access;
 await mkdir(DATA,{recursive:true});
 const lockPath=join(DATA,'service.lock'),nonce=randomUUID();
-async function lock(){try{const f=await open(lockPath,'wx');await f.writeFile(JSON.stringify({pid:process.pid,nonce}));await f.close();}catch(e){if(e.code!=='EEXIST')throw e;const previous=JSON.parse(await readFile(lockPath,'utf8'));try{if(process.env.QP_WATCHDOG_MODE==='external'){const h=await fetch(`http://127.0.0.1:${port}/healthz`,{signal:AbortSignal.timeout(1000)}).then(r=>r.json()).catch(()=>null);if(h?.service!=='quota-burn'||h.dataKey!==dataKey(DATA)){const missing=Error();missing.code='ESRCH';throw missing;}}else process.kill(previous.pid,0);throw new Error('Quota Burn is already running for this database.');}catch(error){if(error.code!=='ESRCH')throw error;}await unlink(lockPath);return lock();}}
+async function lock(){try{const f=await open(lockPath,'wx');await f.writeFile(JSON.stringify({pid:process.pid,nonce}));await f.close();}catch(e){if(e.code!=='EEXIST')throw e;const previous=JSON.parse(await readFile(lockPath,'utf8'));try{if(process.env.QP_WATCHDOG_MODE==='external'){const h=await fetch(`http://127.0.0.1:${port}/healthz`,{signal:AbortSignal.timeout(1000)}).then(r=>r.json()).catch(()=>null);if(h?.service!=='quota-burn'||h.dataKey!==dataKey(DATA)){const missing=Error();missing.code='ESRCH';throw missing;}}else process.kill(previous.pid,0);throw new Error('Quotaburn is already running for this database.');}catch(error){if(error.code!=='ESRCH')throw error;}await unlink(lockPath);return lock();}}
 await lock();
 const store=new Store(join(DATA,'quota-pilot.sqlite')),t3=new T3Adapter(),engine=new Engine(store,t3,{requireWatchdog:process.env.QP_WATCHDOG_ENABLED!=='0'});
 const hooks=await hookToken(DATA);
@@ -35,14 +35,14 @@ const server=createServer(async(req,res)=>{
     try{json(res,200,await engine.gate.decide(await body(req,4000)));}catch{json(res,400,{error:'Invalid hook request.'});}return;
   }
   if(!access.hosts.has(req.headers.host)){json(res,403,{error:'Host rejected.'});return;}
-  if(!access.authorized(req.headers.authorization)){json(res,401,{error:'Authentication required.'},{'WWW-Authenticate':'Basic realm="Quota Burn", charset="UTF-8"'});return;}
+  if(!access.authorized(req.headers.authorization)){json(res,401,{error:'Authentication required.'},{'WWW-Authenticate':'Basic realm="Quotaburn", charset="UTF-8"'});return;}
   const requestOrigin=req.headers.origin;if(requestOrigin&&!access.origins.has(requestOrigin)){json(res,403,{error:'Origin rejected.'});return;}
   if(req.url.startsWith('/api/')&&req.headers['sec-fetch-site']==='cross-site'){json(res,403,{error:'Cross-site access rejected.'});return;}
   const url=new URL(req.url,origin),path=url.pathname;
   try{
     if(path==='/api/bootstrap'&&req.method==='GET'){json(res,200,{csrf},{'Set-Cookie':`qp_session=${browserSession}; HttpOnly; SameSite=Strict; Path=/${access.secure?'; Secure':''}`});return;}
     if(path.startsWith('/api/')){
-      if(!req.headers.cookie?.split(';').some(c=>c.trim()===`qp_session=${browserSession}`)){json(res,401,{error:'Reload Quota Burn to open a local session.'});return;}
+      if(!req.headers.cookie?.split(';').some(c=>c.trim()===`qp_session=${browserSession}`)){json(res,401,{error:'Reload Quotaburn to open a local session.'});return;}
       if(req.method!=='GET'&&req.headers['x-qp-csrf']!==csrf){json(res,403,{error:'Invalid command session. Reload the page.'});return;}
       if(path==='/api/state'&&req.method==='GET'){json(res,200,engine.snapshot());return;}
       if(path==='/api/export'&&req.method==='GET'){json(res,200,{version:1,exportedAt:new Date().toISOString(),settings:{...store.settings(),mode:'observe'},policies:store.list('policies'),projects:store.list('projects').map(({bindings,recentOutputs,...p})=>p),campaigns:store.list('campaigns')},{'Content-Disposition':'attachment; filename="quota-burn-config.json"'});return;}
@@ -83,5 +83,5 @@ async function scheduledTick(){if(ticking||closing)return;ticking=true;try{await
 function ensureWatchdog(){if(!engine.requireWatchdog||process.env.QP_WATCHDOG_MODE==='external')return;const guard=store.get('watchdog','global');if(guard){try{process.kill(guard.pid,0);return;}catch{}}const child=spawn(process.execPath,[join(ROOT,'server','watchdog.mjs')],{cwd:ROOT,env:process.env,detached:true,windowsHide:true,stdio:'ignore'});child.on('error',()=>store.log('watchdog','Could not start the watchdog.',{},'error'));child.unref();}
 async function shutdown(){if(closing)return;closing=true;clearInterval(timer);clearInterval(guardTimer);server.close();await engine.shutdown();store.close();try{const own=JSON.parse(await readFile(lockPath,'utf8'));if(own.nonce===nonce)await unlink(lockPath);}catch{}process.exit(0);}
 server.on('error',async()=>{await shutdown();});
-server.listen(port,access.host,()=>{console.log(`Quota Burn V2 : ${origin}`);ensureWatchdog();guardTimer=setInterval(ensureWatchdog,10000);scheduledTick();timer=setInterval(scheduledTick,2000);});
+server.listen(port,access.host,()=>{console.log(`Quotaburn V2 : ${origin}`);ensureWatchdog();guardTimer=setInterval(ensureWatchdog,10000);scheduledTick();timer=setInterval(scheduledTick,2000);});
 process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const binary = T3_BINARY;
-const result = spawnSync(binary, ['auth', 'pairing', 'create', '--base-dir', T3_HOME, '--base-url', T3_ORIGIN, '--ttl', '2m', '--label', 'Quota Burn browser', '--json'], { windowsHide: true, encoding: 'utf8', timeout: 30_000 });
+const result = spawnSync(binary, ['auth', 'pairing', 'create', '--base-dir', T3_HOME, '--base-url', T3_ORIGIN, '--ttl', '2m', '--label', 'Quotaburn browser', '--json'], { windowsHide: true, encoding: 'utf8', timeout: 30_000 });
 if (result.error || result.status !== 0) throw new Error('Could not create the local browser pairing. Start T3 first.');
 const pairing = JSON.parse(result.stdout);
 const destination = new URL(pairing.pairUrl);

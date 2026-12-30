@@ -1,4 +1,4 @@
-# Quota Burn for T3
+# Quotaburn for T3
 
 A companion to [T3 Code](https://github.com/pingdotgg/t3code) that schedules
 goals around subscription quota resets. Save goals, select one, and let the
@@ -44,8 +44,8 @@ npm.cmd ci
 npm.cmd run build
 ```
 
-Double-click **Start-Quota-Burn.cmd**. It starts local T3 if needed, starts
-Quota Burn in the background and opens **http://127.0.0.1:4317**.
+Double-click **Start-Quotaburn.cmd**. It starts local T3 if needed, starts
+Quotaburn in the background and opens **http://127.0.0.1:4317**.
 T3 is at **http://127.0.0.1:3773**.
 
 A fresh installation starts in **Observation mode**: it reads quotas and computes
@@ -73,7 +73,7 @@ link; on a headless server, use an SSH tunnel to the same loopback ports. Stop w
 
 ## Docker / separate T3 server
 
-The included Compose deployment runs Quota Burn and its independent watchdog,
+The included Compose deployment runs Quotaburn and its independent watchdog,
 with persistent SQLite storage. It connects to an existing T3 server using a
 private credential file; no T3 database or project volume is required.
 
@@ -94,8 +94,8 @@ one entry; new goals use its main profile rather than an integration-specific on
    Opening port 3773 directly may show a pairing-token form. Pairing the browser
    and signing in to a provider are separate operations.
 3. In T3, turn off automatic usage-limit recovery (`autoResumeLimitedThreads`).
-   Quota Burn needs to control when managed work resumes.
-4. In Quota Burn, refresh **Accounts & quotas**. Verify both quota windows and
+   Quotaburn needs to control when managed work resumes.
+4. In Quotaburn, refresh **Accounts & quotas**. Verify both quota windows and
    adjust the account policy to match your observed usage.
 5. In **Goals**, add a T3 folder, save a goal with its account, model, effort and
    permissions, then **Activate** it. Only one saved goal can be active.
@@ -106,7 +106,7 @@ Claude setup and troubleshooting are in [Configuration](docs/CONFIGURATION.md).
 
 ## Hold turns at a limit
 
-Quota Burn can suspend a turn in place and let it continue after the reset. This
+Quotaburn can suspend a turn in place and let it continue after the reset. This
 uses each agent's own hooks. Without them, it uses T3's Stop and resumes later.
 
 ```powershell
@@ -181,8 +181,8 @@ behavior, campaign caps and reset rules.
 Closing the browser leaves the services running. Keep the PC awake; no Windows
 startup task is installed.
 
-- **Stop-Quota-Burn.cmd** pauses automation, requests Stop for managed work and
-  stops Quota Burn. T3 stays available. Automation remains paused on restart.
+- **Stop-Quotaburn.cmd** pauses automation, requests Stop for managed work and
+  stops Quotaburn. T3 stays available. Automation remains paused on restart.
 - **Stop-T3.cmd** stops T3 and its agents, including manual work. Finish that work
   before using it.
 

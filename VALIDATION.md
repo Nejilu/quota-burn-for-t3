@@ -28,13 +28,13 @@ The limits below were reached by raising the reserve, not by spending the quota.
 | Old reading repeated after the reset (simulated reading) | Same turn continued one minute after the announced reset. |
 | Stop while held | T3 confirmed the interruption and the hook ended. |
 | Goal activated again after a Stop | Same conversation continued. |
-| Quota Burn killed during a hold | The watchdog stopped the goal and paused automation. |
+| Quotaburn killed during a hold | The watchdog stopped the goal and paused automation. |
 | Conversation started by the user | Held when enabled, then released with **Resume now**. |
 | Claude session outside T3 | Never held. |
 
 ## Real Codex and Antigravity turns in a hosted T3
 
-Quota Burn 0.4.0 with T3 0.1.18, on Linux. Two Codex accounts and one Antigravity
+Quotaburn 0.4.0 with T3 0.1.18, on Linux. Two Codex accounts and one Antigravity
 account each ran a small goal, started by a weekly share at the start of the week.
 
 | Path | Result |
@@ -45,7 +45,7 @@ account each ran a small goal, started by a weekly share at the start of the wee
 
 ## Real turns in a shared Codex profile
 
-Quota Burn 0.5.0 with T3 0.1.18, on Linux, with two ChatGPT accounts. The limits were
+Quotaburn 0.5.0 with T3 0.1.18, on Linux, with two ChatGPT accounts. The limits were
 reached by raising the thresholds, not by spending the quota.
 
 | Path | Result |

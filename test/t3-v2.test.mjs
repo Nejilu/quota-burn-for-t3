@@ -55,5 +55,5 @@ test('native Stop targets the live app run, holds its queue and reuses a durable
   a.readThread=async()=>({activeRunId:'newest',latestRunId:'old'});a.dispatch=async c=>calls.push(c);
   await assert.rejects(a.interrupt('t','stale-provider-turn'),/ownership changed/);
   await a.interrupt('t','newest',{commandId:'durable'});
-  assert.deepEqual(calls,[{type:'run.interrupt',commandId:'durable',threadId:'t',runId:'newest',holdQueue:true,reason:'Quota Burn stop'}]);
+  assert.deepEqual(calls,[{type:'run.interrupt',commandId:'durable',threadId:'t',runId:'newest',holdQueue:true,reason:'Quotaburn stop'}]);
 });

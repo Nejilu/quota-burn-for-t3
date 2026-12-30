@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Runs before an agent's next step. Asks Quota Burn whether to wait.
+// Runs before an agent's next step. Asks Quotaburn whether to wait.
 // Sends the conversation identifier only, never prompts, tool arguments or
-// transcripts. The agent continues when Quota Burn cannot be reached.
+// transcripts. The agent continues when Quotaburn cannot be reached.
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { connect } from 'node:net';
@@ -9,7 +9,7 @@ import { dirname,join,resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const POLL_MS=3000,FIRST_TIMEOUT_MS=3000,TIMEOUT_MS=10000;
-// If Quota Burn disappears during a hold, continue after the known reset.
+// If Quotaburn disappears during a hold, continue after the known reset.
 const LOST_MS=1800000,AFTER_RESET_MS=600000;
 
 // A Codex profile shared by several accounts runs behind relay.mjs, which knows the

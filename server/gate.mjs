@@ -113,7 +113,7 @@ export class Gate {
   // T3 often gives two accounts the same name: add the profile then.
   name(source){const accounts=this.engine.accounts(),a=accounts.find(a=>a.instances.some(i=>i.id===source));return !a?.name?source:accounts.some(o=>o!==a&&o.name===a.name)?`${a.name} · ${source}`:a.name;}
 
-  // Undefined when Quota Burn did not start this conversation, null to continue.
+  // Undefined when Quotaburn did not start this conversation, null to continue.
   async managed(driver,ids,now,source){
     const runs=this.engine.runs().filter(r=>r.wireProtocol===2&&activeStatuses.includes(r.status)&&r.driver===driver);
     for(const run of runs){
