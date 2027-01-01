@@ -10,9 +10,6 @@ export const providerOf = account => providers[driverOf(account)];
 export const readingMaxAge = (account, ms) => ms + (providerOf(account)?.readingCacheMs || 0);
 // A provider reports no reset date for a window that no request has opened yet.
 export const unstarted = window => !!window && window.usedPercent === 0 && window.resetsAt == null;
-// `perRequest` is known close to the limit: the average cost of the last requests.
-// The next one must not go past the limit either.
-export const sessionSpent = (session, keep) => !!session && (100 - session.usedPercent <= keep || 100 - session.usedPercent - (session.perRequest || 0) < keep);
 // Claude Code can repeat its last reading for 20 minutes or more after a reset.
 // Its session has ended by then, so do not wait for the next reading. After an
 // hour without one, the quota is unknown again.

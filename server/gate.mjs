@@ -1,6 +1,6 @@
 // Agent hooks ask this gate before their next step. A held step keeps the T3
 // turn open and resumes in place, without Stop or a follow-up message.
-import { driverOf,readingMaxAge,sessionSpent,unstarted } from './providers.mjs';
+import { driverOf,readingMaxAge,unstarted } from './providers.mjs';
 import { activeStatuses,isBusy } from './planner.mjs';
 import { earliest,sessionRoom,sharedAccounts,staysOn,SWITCH_ROOM } from './shared.mjs';
 import { goalThreads } from './goals.mjs';
@@ -18,14 +18,11 @@ const UNREAD_MS=600000;
 const CLOSE_POINTS={session:8,weekly:1};
 // One answer waits this long for the reading, and a hook at most CHECK_MS in all.
 const ANSWER_MS=2000,CHECK_MS=10000;
-// Requests in the average cost, and the fewest that give one.
-const PACE_REQUESTS=8,PACE_MIN=2,SAME_RESET_MS=120000;
 // Wait before trying an account again after a failed change.
 const FAILED_MS=300000;
 
 export const nativeSessions=thread=>[...new Set((thread?.providerThreads||[]).map(t=>t.nativeThreadRef?.nativeId).filter(Boolean))];
 
-const sameReset=(a,b)=>Math.abs(Date.parse(a.resetsAt)-Date.parse(b.resetsAt))<=SAME_RESET_MS;
 const recent=(account,now)=>!!account&&!account.unavailable&&now-Date.parse(account.checkedAt)<=readingMaxAge(account,FRESH_MS);
 // Limits for conversations the user started. Unlike managed work, an unknown
 // quota never blocks them; it only keeps an existing hold in place.
@@ -33,7 +30,7 @@ export function conversationLimit(account,policy,now=Date.now(),held=null){
   if(!recent(account,now))return held?.until&&now-Date.parse(held.until)<UNREAD_MS?held:null;
   const hits=[];
   for(const [window,keep,kind] of [[account.session,policy.sessionReserve,'session'],[account.weekly,policy.weeklyReserve,'weekly']]){
-    if(!window||unstarted(window)||!Number.isFinite(window.usedPercent)||!(kind==='session'?sessionSpent(window,keep):100-window.usedPercent<=keep))continue;
+    if(!window||unstarted(window)||!Number.isFinite(window.usedPercent)||100-window.usedPercent>keep)continue;
     const reset=Date.parse(window.resetsAt);
     // The window ended after this reading. Wait for the next one if already held.
     if(Number.isFinite(reset)&&reset<=now){if(held&&now-reset<UNREAD_MS)hits.push(held);continue;}
@@ -58,28 +55,15 @@ export const closeToLimit=(account,policy)=>[['session',policy.sessionReserve],[
 const heldLimit=(waiter,account)=>waiter?.accountId!==account.id?null:waiter.pause?waiter.limit:waiter;
 
 export class Gate {
-  constructor(engine){this.engine=engine;this.answered={};this.waiters=new Map();this.seen=new Map();this.sessions=new Map();this.missed=new Map();this.skipped=new Map();this.refused=new Map();this.readings=new Map();this.checks=new Map();this.rereads=new Map();this.order=0;this.paces=new Map(engine.store.list('paces').map(p=>[p.id,p]));}
+  constructor(engine){this.engine=engine;this.answered={};this.waiters=new Map();this.seen=new Map();this.sessions=new Map();this.missed=new Map();this.skipped=new Map();this.refused=new Map();this.readings=new Map();this.checks=new Map();this.rereads=new Map();this.order=0;}
   // The account with its most recent quota, from T3 or from Codex itself.
   latest(account){
     const r=account.instances?.filter(i=>!i.shared).map(i=>this.readings.get(i.id)).find(Boolean);
-    if(!r||account.unavailable||r.at<=Date.parse(account.checkedAt))return this.withPace(account);
+    if(!r||account.unavailable||r.at<=Date.parse(account.checkedAt))return account;
     const merge=kind=>account[kind]&&r[kind]?{...account[kind],...r[kind]}:account[kind];
-    return this.withPace({...account,session:merge('session'),weekly:merge('weekly'),checkedAt:new Date(r.at).toISOString()});
+    return {...account,session:merge('session'),weekly:merge('weekly'),checkedAt:new Date(r.at).toISOString()};
   }
-  // The average cost of a request in this session, once measured close to the limit.
-  withPace(account){
-    const pace=this.paces.get(account.id),steps=pace?pace.used.length-1:0;
-    if(steps<PACE_MIN||!account.session||!sameReset(pace,account.session))return account;
-    return {...account,session:{...account.session,perRequest:(pace.used.at(-1)-pace.used[0])/steps}};
-  }
-  // One more request ended, and this is the new reading.
-  measure(account){
-    const {usedPercent:used,resetsAt}=account?.session||{};if(!Number.isFinite(used)||!resetsAt)return;
-    const old=this.paces.get(account.id),follows=old&&sameReset(old,account.session)&&used>=old.used.at(-1);
-    const pace={id:account.id,resetsAt,used:[...(follows?old.used:[]),used].slice(-PACE_REQUESTS-1)};
-    this.paces.set(account.id,pace);this.engine.store.put('paces',pace);
-  }
-  // True once the quota was read after this hook started, or when no reading came in time.
+  // True once a reading started after this hook has ended, false after `wait`.
   async reread(account,order,wait){
     const end=Date.now()+wait;
     for(;;){
@@ -87,9 +71,9 @@ export class Gate {
       if(!read||read.done&&read.order<=order){
         read={order:++this.order,done:false};this.rereads.set(account.id,read);
         const ids=account.instances.filter(i=>!i.shared).map(i=>i.id),current=read;
-        read.promise=(async()=>this.engine.t3.reread(ids))().catch(()=>{current.failed=true;}).finally(()=>{current.done=true;});
+        read.promise=(async()=>this.engine.t3.reread(ids))().catch(()=>{}).finally(()=>{current.done=true;});
       }
-      if(read.done&&read.order>order)return read.failed?null:true;
+      if(read.done&&read.order>order)return true;
       const left=end-Date.now();if(left<=0)return false;
       let timer;await Promise.race([read.promise,new Promise(r=>{timer=setTimeout(r,left);})]);clearTimeout(timer);
     }
@@ -195,7 +179,6 @@ export class Gate {
       if(read===false&&Date.now()-asked.at<CHECK_MS)return {hold:true,until:null,checking:true};
       this.checks.delete(id);
       if(this.checks.size>200)this.checks.clear();
-      if(read)this.measure(this.engine.accounts().find(a=>a.id===target.check.id));
       target=await find(true);
     }
     if(source&&previous?.use===source&&!previous.runId)this.engine.store.log('account',`Account changed to ${this.name(source)}: ${previous.title}`,{threadId:previous.threadId});

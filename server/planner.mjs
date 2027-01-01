@@ -1,4 +1,4 @@
-import {extraQuotaBlock,readingMaxAge,unstarted,sessionSpent} from './providers.mjs';
+import {extraQuotaBlock,readingMaxAge,unstarted} from './providers.mjs';
 import {weekPlan,sameWeek} from './week.mjs';
 // A run in one of these states still owns its T3 conversation.
 export const activeStatuses=['prepared','running','held','waiting-approval','waiting-input','interrupting','unknown'];
@@ -53,7 +53,7 @@ export function plan(account,policy,campaign=null,now=Date.now()) {
   const budget=Math.min(Math.max(0,goal-account.weekly.usedPercent),campaign?.maxPoints!=null?campaign.maxPoints-(campaign.consumedPoints||0):Infinity);
   const deadline=Math.min(weeklyReset,campaignEnd(campaign)?Date.parse(campaignEnd(campaign)):Infinity);
   if(budget<=0)return stop('reserve',week&&week.total<100-policy.weeklyReserve?'Weekly plan completed.':'Weekly limit reached.',{remaining,budget:0,deadline:new Date(deadline).toISOString()});
-  if(sessionSpent(account.session,policy.sessionReserve))return stop('session','Session limit reached; waiting for the next reset.',{nextAt:account.session.resetsAt,budget});
+  if(account.session&&100-account.session.usedPercent<=policy.sessionReserve)return stop('session','Session limit reached; waiting for the next reset.',{nextAt:account.session.resetsAt,budget});
   if(week&&!part&&!week.hasEnd)return stop('wait','Waiting for the next weekly share.',{nextAt:week.next?.at,budget,remaining});
   const total=capacity(account,policy,now,deadline),future=capacity(account,policy,now,deadline,{skipCurrent:true});
   let lo=now,hi=deadline;

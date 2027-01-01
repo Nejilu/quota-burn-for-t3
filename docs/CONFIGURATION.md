@@ -30,8 +30,8 @@ account excluded from automatic scheduling becomes a paused account.
 **Precision with Codex.** A request counts only once it has ended, and Codex reports the
 quota from before it. From 8 points above the 5-hour limit, and 1 point above the
 weekly one, Quotaburn therefore reads the quota again before each request, which takes
-about 2 seconds. It also stops when the average cost of the last requests would go past
-the 5-hour limit. One unusually large request can still use 2 or 3 points more.
+about 2 seconds. It stops once the quota left is at the limit. The request that reaches
+it can go 1 point below, and a very large one 2 or 3.
 
 **Pause account**, behind the gear of an account, stops all use by Quotaburn, including by
 a shared profile.

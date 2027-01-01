@@ -187,15 +187,11 @@ test('a slow reading is not a hold, and a failed one never blocks the conversati
     f.down=true;f.a.session.usedPercent=92;assert.deepEqual(await next(f),{hold:false});
   }finally{f.close();}
 });
-test('the average cost of the last requests stays inside the limit',async()=>{
+test('a conversation stops at its limit, never before it',async()=>{
   const f=pair();try{
-    await mine(f);rereads(f,f.a,[90,92,94,95]);f.b.session.usedPercent=98;f.a.session.usedPercent=90;
+    await mine(f);rereads(f,f.a,[90,93,96,97]);f.b.session.usedPercent=98;f.a.session.usedPercent=90;
     for(let i=0;i<3;i++)assert.deepEqual(await next(f),{hold:false});
-    // 5% left, and the last requests cost 1.7% each: the next one would leave 3.3%.
-    f.store.put('policies',{...f.store.get('policies','a'),sessionReserve:4});assert.deepEqual(await next(f),{hold:true,until:f.a.session.resetsAt});
-    // The same after a restart. A new session starts from zero.
-    const {Engine}=await import('../server/engine.mjs'),again=new Engine(f.store,f.t3);assert.ok(Math.abs(again.accounts()[0].session.perRequest-5/3)<1e-9);
-    f.a.session=fresh();assert.equal(f.engine.accounts()[0].session.perRequest,undefined);assert.deepEqual(await next(f),{hold:false});
+    assert.deepEqual(await next(f),{hold:true,until:f.a.session.resetsAt});
   }finally{f.close();}
 });
 test('a goal is held on the new reading, before the scheduler sees it',async()=>{
