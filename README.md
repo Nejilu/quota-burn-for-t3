@@ -96,7 +96,7 @@ one entry; new goals use its main profile rather than an integration-specific on
    and signing in to a provider are separate operations.
 3. In T3, turn off automatic usage-limit recovery (`autoResumeLimitedThreads`).
    Quotaburn needs to control when managed work resumes.
-4. In Quotaburn, open **Accounts & limits**. Check both quota windows and set the
+4. In Quotaburn, open **Conversations**. Check both quota windows and set the
    limits of each account.
 5. In **Goals**, choose a conversation already running in T3 and check **Keep going
    until it is done**, or click **New goal**, then **Start**. Only one goal is active
@@ -106,8 +106,7 @@ one entry; new goals use its main profile rather than an integration-specific on
 | Page | Use |
 | --- | --- |
 | Goals | Conversations in `/goal` or persistent effort, started in T3 or in Quotaburn. |
-| Conversations | Everything running in T3, by account. Pause, resume, and choose how a shared profile changes account. |
-| Accounts & limits | The only place to set limits, and the weekly plan. |
+| Conversations | Each account with its quotas, its limits and what runs on it in T3. Pause, resume, and choose how a shared profile changes account. |
 | Campaigns | Optional. A period when chosen goals can use quota outside the weekly plan. |
 
 Approvals and model output remain in T3. Default permissions require approval.

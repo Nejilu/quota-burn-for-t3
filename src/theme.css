@@ -51,9 +51,9 @@
 :is(.stat>span,.stat small,.stat em,.stat>svg,.quota-line strong small,.quota-line .line-between.tiny span,.event-mini small,.decision-row small,.path-label,.campaign-facts small,.field>small,.credit-item p,.event-table-row time,footer,.muted) { color: var(--muted); }
 :is(.goal-preview,.event-mini p,.event-table-row,.campaign-body>p,.empty p,.run details,.account-title span) { color: var(--text-secondary); }
 .checkbox-row { color: var(--text-secondary); }
-:is(.text-button,.decision-row strong,dd) { color: var(--accent); }
-:is(.campaign-facts,.field>span,.advanced>summary,dt,.account-foot,.quota-line .line-between>span) { color: var(--text-secondary); }
-:is(.account-foot,.decision-row,.event-mini,dl>div,.run,.event-table-row,.modal-actions,footer) { border-color: var(--line); }
+:is(.text-button,.decision-row strong) { color: var(--accent); }
+:is(.campaign-facts,.field>span,.advanced>summary,.account-foot,.quota-line .line-between>span) { color: var(--text-secondary); }
+:is(.account-foot,.decision-row,.event-mini,.run,.event-table-row,.modal-actions,footer) { border-color: var(--line); }
 
 .sidebar { background: var(--dark); color: #c7d0cb; border-right: 1px solid #2a3330; }
 .brand { color: #ecf0ed; }
@@ -173,3 +173,9 @@ nav button b { border-color: #46544b; color: #becbc1; }
 .finished > summary { margin-bottom: 16px; font-size: 13px; font-weight: 600; color: var(--text-secondary); cursor: pointer; }
 .form-section { margin: 20px 0 6px; font-size: 14px; }
 .heading-actions { flex-wrap: wrap; }
+.card-corner { display: flex; align-items: center; gap: 8px; }
+.limit { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.limit input { width: 46px; padding: 4px 6px; border: 1px solid var(--field-line); border-radius: 6px; background: var(--input); color: var(--text); font-size: 12px; text-align: right; appearance: textfield; }
+.limit input::-webkit-inner-spin-button { appearance: none; margin: 0; }
+.limit input:focus { border-color: var(--focus); outline: 2px solid var(--focus-ring); }
+.modal-actions { flex-wrap: wrap; }

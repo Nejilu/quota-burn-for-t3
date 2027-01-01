@@ -19,7 +19,7 @@ is no priority queue or fallback to another saved goal when it finishes.
 ### Limits
 
 Each account has one pair of limits: the 5-hour quota and the weekly quota to leave
-unused. Set them in **Accounts & limits**. Goals, campaigns, held conversations and
+unused. Set them on the **Conversations** page, under each quota. Goals, campaigns, held conversations and
 account changes all use them. The defaults are 3% and 1%.
 
 Before 0.7, goals, campaigns and conversations had separate values. The update keeps
@@ -27,7 +27,8 @@ the values of conversations. The weekly quota that goals had to keep becomes an
 unscheduled part of the weekly plan, so that goals do not spend more than before. An
 account excluded from automatic scheduling becomes a paused account.
 
-**Pause account** stops all use by Quotaburn, including by a shared profile.
+**Pause account**, behind the gear of an account, stops all use by Quotaburn, including by
+a shared profile.
 
 ### Claude Code
 
@@ -234,7 +235,7 @@ are monitored targets, not exact spending guarantees.
 
 ### Weekly plan
 
-Set it in **Accounts & limits**, for goals that use it. A plan has 1 to 10 shares of the weekly quota:
+Set it behind the gear of an account on the **Conversations** page, for goals that use it. A plan has 1 to 10 shares of the weekly quota:
 
 | Moment | Use |
 | --- | --- |
