@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
 import {conversationChoices,goalProfiles,primaryInstance,profileAccounts,toggleProfile} from './accounts.mjs';
+import {UsageFigures} from './stats';
 import {Badge,Button,date,Empty,Field,Icon,relative,Row} from './ui';
 
 export const whenLabels:Row={now:'As soon as possible',plan:'Weekly plan',campaign:'During a campaign'};
@@ -41,6 +42,7 @@ function GoalCard({g,state,busy,run,command,confirm,setModal}:any){
     <h2>{threadId?<a href={`${state.connection.origin}/${encodeURIComponent(g.t3ProjectId)}/${encodeURIComponent(threadId)}`} target="_blank" rel="noreferrer" title="View in T3">{g.name}</a>:g.name}</h2>
     <p className="goal-preview">{g.goal}</p>
     <p className="goal-meta">{[g.kind==='persistent'?'Persistent':'/goal',state.t3Projects.find((x:Row)=>x.id===g.t3ProjectId)?.title,(accounts.find((a:any)=>a.inUse&&isRunning(g))?[accounts.find((a:any)=>a.inUse)]:accounts).map((a:any)=>a.name).join(', '),g.when!=='now'&&whenLabels[g.when||'plan']].filter(Boolean).join(' · ')}</p>
+    <UsageFigures state={state} threads={g.threadIds||[]}/>
     {live?.hold&&<p className="project-reason">{live.hold.reason}{live.hold.until&&live.hold.pause!=='manual'?` Resumes in ${relative(live.hold.until)}.`:''}</p>}
     {waiting&&<p className="project-reason">{waiting.reason}{waiting.until?` Next: ${date(waiting.until,true)}.`:''}{waiting.automation&&<> <button className="text-button" onClick={activate}>Turn it on</button></>}</p>}
     {!isRunning(g)&&!waiting&&g.reason&&<p className="project-reason">{g.reason}</p>}

@@ -45,6 +45,7 @@ const server=createServer(async(req,res)=>{
       if(!req.headers.cookie?.split(';').some(c=>c.trim()===`qp_session=${browserSession}`)){json(res,401,{error:'Reload Quotaburn to open a local session.'});return;}
       if(req.method!=='GET'&&req.headers['x-qp-csrf']!==csrf){json(res,403,{error:'Invalid command session. Reload the page.'});return;}
       if(path==='/api/state'&&req.method==='GET'){json(res,200,engine.snapshot());return;}
+      if(path==='/api/usage'&&req.method==='GET'){const from=url.searchParams.get('from')||'';if(!/^(\d{4}-\d\d-\d\dT\d\d)?$/.test(from))throw new Error('Invalid date.');json(res,200,{rows:store.usage(from),titles:store.list('titles')});return;}
       if(path==='/api/export'&&req.method==='GET'){json(res,200,{version:1,exportedAt:new Date().toISOString(),settings:{...store.settings(),mode:'observe'},policies:store.list('policies'),projects:store.list('projects').map(({bindings,recentOutputs,...p})=>p),campaigns:store.list('campaigns')},{'Content-Disposition':'attachment; filename="quota-burn-config.json"'});return;}
       const data=await body(req);
       const result=await engine.serial(async()=>{

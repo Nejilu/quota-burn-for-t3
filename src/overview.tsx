@@ -1,10 +1,10 @@
 import React,{useState} from 'react';
 import {accountLabel,project,threadAccount} from './accounts.mjs';
+import {duration,usageOf} from './usage.mjs';
 import {accountProblem,Badge,date,Empty,Icon,pct,relative,remaining,Row} from './ui';
 
 const HOUR=3600000,PAST=24*HOUR,AHEAD=5.25*HOUR;
 const clock=(t:number)=>new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'}).format(t);
-const elapsed=(from:any,now:number)=>{const m=Math.max(0,Math.round((now-Date.parse(from))/60000));return m>=60?`${Math.floor(m/60)} h ${m%60} min`:`${m} min`;};
 
 // One account per line: its quotas, what runs on it, and its 5-hour quota over the last day.
 export function Overview({state}:any){
@@ -21,12 +21,13 @@ export function Overview({state}:any){
 }
 
 function Line({a,state,now,x,ticks,at,events}:any){
+  const worked=(id:string)=>{const u=usageOf(state.usage,[id]);return u?duration(u.worked):'';};
   const mine=(id:string)=>threadAccount(state,id)===a.id,problem=a.policy.paused?'Account paused':accountProblem(a);
   const held=(state.holds||[]).filter((h:Row)=>h.accountId===a.id),running=state.t3Threads.filter((t:Row)=>t.busy&&mine(t.instanceId)&&!held.some((h:Row)=>h.threadId===t.id));
   const next=state.projects.filter((g:Row)=>g.state==='ready'&&!g.live&&!g.runState&&g.instanceIds.some(mine));
   const campaigns=state.campaigns.filter((c:Row)=>c.enabled&&!['completed','paused'].includes(c.status)&&c.accountIds.includes(a.id));
   const work=[...held.map((h:Row)=>({id:h.threadId,project:h.projectId,title:h.title,tone:'amber',note:h.pause==='manual'?'Paused':h.until?`Resumes in ${relative(h.until)}`:'On hold'})),
-    ...running.map((t:Row)=>({id:t.id,project:t.projectId,title:t.title,tone:t.needs?'amber':'green',note:t.needs||(t.since?elapsed(t.since,now):'')})),
+    ...running.map((t:Row)=>({id:t.id,project:t.projectId,title:t.title,tone:t.needs?'amber':'green',note:t.needs||worked(t.id)})),
     ...next.map((g:Row)=>({title:g.name,tone:'',note:a.decision?.shouldRun?'Starts soon':a.decision?.nextAt?date(a.decision.nextAt,true):'Waiting'})),
     ...campaigns.map((c:Row)=>({title:c.name,tone:'',note:c.mode!=='immediate'&&Date.parse(c.startsAt)>now?date(c.startsAt,true):'Campaign'}))];
   const inUse=Object.values(state.profiles||{}).some((p:any)=>p.using===a.id);

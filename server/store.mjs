@@ -11,7 +11,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(kind,id));
       CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT NOT NULL,level TEXT NOT NULL,kind TEXT NOT NULL,message TEXT NOT NULL,data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS samples(id INTEGER PRIMARY KEY AUTOINCREMENT,account TEXT NOT NULL,at TEXT NOT NULL,session REAL,weekly REAL,epoch TEXT);
-      CREATE INDEX IF NOT EXISTS samples_account_at ON samples(account,at);`);
+      CREATE INDEX IF NOT EXISTS samples_account_at ON samples(account,at);
+      CREATE TABLE IF NOT EXISTS usage(thread TEXT NOT NULL,account TEXT NOT NULL,hour TEXT NOT NULL,weekly REAL NOT NULL,worked INTEGER NOT NULL,held INTEGER NOT NULL,PRIMARY KEY(hour,thread,account));`);
   }
   get(kind, id) { const row = this.db.prepare('SELECT data FROM records WHERE kind=? AND id=?').get(kind,id); return row ? JSON.parse(row.data) : null; }
   list(kind) { return this.db.prepare('SELECT data FROM records WHERE kind=? ORDER BY rowid').all(kind).map((r)=>JSON.parse(r.data)); }
@@ -25,6 +26,11 @@ export class Store {
   sample(account) { this.db.prepare('INSERT INTO samples(account,at,session,weekly,epoch) VALUES(?,?,?,?,?)').run(account.id,account.checkedAt,account.session?.usedPercent??null,account.weekly?.usedPercent??null,account.weekly?.resetsAt??null); this.db.prepare("DELETE FROM samples WHERE at < datetime('now','-30 days')").run(); }
   // The last reading of every ten minutes, over the last day.
   history(id) { return this.db.prepare('SELECT at,COALESCE(session,weekly) AS used FROM samples WHERE id IN (SELECT MAX(id) FROM samples WHERE account=? AND at>=? GROUP BY substr(at,1,15)) ORDER BY at').all(id,new Date(Date.now()-86400000).toISOString()); }
+  samples(id) { return this.db.prepare('SELECT at,weekly,epoch FROM samples WHERE account=? AND weekly IS NOT NULL ORDER BY at').all(id); }
+  // Weekly quota in points, work and holds in milliseconds. An empty thread is unknown work.
+  addUsage({thread,account,hour,weekly=0,worked=0,held=0}) { this.db.prepare('INSERT INTO usage VALUES(?,?,?,?,?,?) ON CONFLICT(hour,thread,account) DO UPDATE SET weekly=weekly+excluded.weekly,worked=worked+excluded.worked,held=held+excluded.held').run(thread,account,hour,weekly,worked,held); }
+  usage(from='') { return this.db.prepare('SELECT hour,thread,account,weekly,worked,held FROM usage WHERE hour>=? ORDER BY hour').all(from); }
+  usageTotals() { return this.db.prepare("SELECT thread,account,SUM(weekly) AS weekly,SUM(worked) AS worked,SUM(held) AS held FROM usage WHERE thread<>'' GROUP BY thread,account").all(); }
   settings() { return this.get('settings','global') || {id:'global',mode:'observe',pollSeconds:60,updatedAt:new Date().toISOString()}; }
   close(){this.db.close();}
 }

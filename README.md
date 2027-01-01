@@ -3,7 +3,8 @@
 A companion to [T3 Code](https://github.com/pingdotgg/t3code) that schedules
 goals around subscription quota resets. It lists the goals already running in T3,
 continues the one you choose after each reset, and pauses your conversations at a
-limit that you set once per account.
+limit that you set once per account. It also measures what each conversation really
+costs: working time without the pauses, and weekly quota by account.
 
 The interface is in English, with dark and light themes. The application uses
 React, Node.js and SQLite. Native Windows/Linux launchers and a Linux Docker

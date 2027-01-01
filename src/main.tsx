@@ -6,13 +6,14 @@ import {accountLabel,goalProfiles} from './accounts.mjs';
 import {ConversationCard} from './conversations';
 import {GoalForm,GoalsPage} from './goals';
 import {Overview} from './overview';
+import {Statistics} from './stats';
 import {Badge,Button,date,Empty,Field,Icon,inputDate,iso,Row,stateLabels} from './ui';
 
 function savedTheme(): 'dark'|'light' {try{return (localStorage.getItem('quota-burn-theme')??localStorage.getItem('quota-pilot-theme'))==='light'?'light':'dark';}catch{return 'dark';}}
 document.documentElement.dataset.theme=savedTheme();
 
-type PilotState={settings:Row;connection:Row;accounts:Row[];projects:Row[];campaigns:Row[];runs:Row[];resets:Row[];holds?:Row[];pauses?:Row[];profiles?:Row;hooks?:Row;events:Row[];t3Projects:Row[];t3Threads:Row[];now:string};
-const pages=[['overview','Overview','grid'],['projects','Goals','target'],['conversations','Conversations','pause'],['campaigns','Campaigns','calendar'],['history','Activity log','clock']] as const;
+type PilotState={settings:Row;connection:Row;accounts:Row[];projects:Row[];campaigns:Row[];runs:Row[];resets:Row[];holds?:Row[];pauses?:Row[];profiles?:Row;usage?:Row[];hooks?:Row;events:Row[];t3Projects:Row[];t3Threads:Row[];now:string};
+const pages=[['overview','Overview','grid'],['projects','Goals','target'],['conversations','Conversations','pause'],['campaigns','Campaigns','calendar'],['statistics','Statistics','chart'],['history','Activity log','clock']] as const;
 // The former Accounts page is now part of Conversations.
 const pageFromHash=()=>location.hash==='#accounts'?'conversations':pages.find(p=>p[0]===location.hash.slice(1))?.[0]||'overview';
 let csrf='';
@@ -43,6 +44,7 @@ function App(){const[theme,setTheme]=useState(savedTheme);
       <div className="page-heading"><div><h1>{pages.find(p=>p[0]===page)?.[1]}</h1></div><div className="heading-actions">{page==='overview'&&<label className="automation"><input type="checkbox" checked={active} disabled={busy} onChange={toggleAutomation}/>Automation</label>}<Button icon="refresh" disabled={busy} onClick={()=>run('/refresh','POST',{},'Quotas refreshed.')}>Refresh</Button>{page==='projects'&&<Button icon="plus" onClick={()=>setModal({type:'folder'})}>Add a T3 folder</Button>}{['overview','projects'].includes(page)&&<Button kind="primary" icon="plus" onClick={()=>setModal({type:'project'})}>New goal</Button>}{page==='campaigns'&&<Button kind="primary" icon="plus" onClick={()=>campaignModal()}>New campaign</Button>}</div></div>
       {['projects','campaigns'].includes(page)&&<section className={`mode-banner ${active?'live':mode==='paused'?'paused':''}`}><div className="mode-status"><Icon name={active?'play':mode==='paused'?'pause':'target'} size={17}/><strong>{active?'Automation on':'Automation off'}</strong></div><Button kind={active?'':'primary'} icon={active?'pause':'play'} disabled={busy} onClick={toggleAutomation}>{active?'Turn off':'Turn on'}</Button>{running.length>0&&<Button kind="danger-ghost" icon="stop" onClick={()=>confirm('Stop the turns started by Quotaburn?','Conversations started in T3 continue.',()=>command('/stop','POST',{},'Stop requested.'),true)}>Stop</Button>}</section>}
       {page==='overview'&&<Overview state={state}/>}
+      {page==='statistics'&&<Statistics state={state} api={api}/>}
       {page==='conversations'&&<><section className="accounts-grid conversations-grid">{goalProfiles(state.accounts).sort((a:any,b:any)=>sharedRank(state,a)-sharedRank(state,b)).map((profile:any)=><ConversationCard key={profile.key} state={state} profile={profile} managed={running.map(r=>r.threadId)} busy={busy} command={command} onSettings={(account:Row)=>setModal({type:'policy',account})}/>)}</section>
         {!state.accounts.length&&<Empty title="No accounts available" icon="grid">Connect Codex, Claude Code or Antigravity in T3, then refresh Quotaburn.</Empty>}</>}
       {page==='projects'&&<GoalsPage {...{state,busy,run,command,confirm,setModal}}/>}

@@ -304,6 +304,24 @@ Quotaburn also sets **`continueThreadsAfterServerUpdate: false` on the selected 
 project**. This affects restart recovery for manual chats in that project too.
 Other projects and the global restart preference are preserved.
 
+## Statistics
+
+T3 and the agents show the time since a turn started, which keeps running while a hook
+holds it. Quotaburn measures each conversation in T3 every two seconds instead:
+
+- **Worked**: the turn was running. Time held by a hook, or waiting for an approval or
+  an answer, counts as **On hold**.
+- **Weekly quota**: each rise of an account's weekly quota goes to the conversations
+  that were working on it. Several conversations share it by working time, so their
+  parts are estimates. Codex reports whole points only.
+- **Other**: quota spent while no conversation in T3 was working on the account, for
+  example in a terminal or on another computer. Such work is counted with a conversation
+  when both happen at the same time on the same account.
+
+Goals show the totals of their conversation. **Statistics** shows every conversation by
+hour, day or week. The first start also counts the quota of the last 30 days, as Other.
+Readings are kept by hour in the local database, with the title of each conversation.
+
 ## Campaigns and reset credits
 
 Campaigns are optional. During a campaign, its goals ignore the weekly plan; the account
