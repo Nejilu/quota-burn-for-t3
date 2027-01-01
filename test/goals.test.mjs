@@ -114,6 +114,15 @@ test('the active goal waits at the limits of its account, even where other conve
   }finally{f.close();}
 });
 
+test('a normal Codex profile reads its quota again only where its limits apply',async()=>{
+  const f=empty();try{
+    conversation(f);f.store.put('projects',{...f.p,state:'paused'});await f.engine.tick();let reads=0;f.t3.reread=async()=>{reads++;f.a.session.usedPercent=97;f.a.checkedAt=new Date().toISOString();};
+    const ask=()=>f.engine.gate.decide({provider:'codex',session:'session-mine',id:'h'+Math.random()});
+    f.a.session.usedPercent=93;assert.deepEqual(await ask(),{hold:false});assert.equal(reads,0);
+    f.engine.setPolicy('a',{holdConversations:true});assert.deepEqual(await ask(),{hold:true,until:f.a.session.resetsAt});assert.equal(reads,1);
+  }finally{f.close();}
+});
+
 test('a goal reserved for campaigns waits for one; a campaign of another goal does not hold it back',async()=>{
   const f=empty();try{
     f.store.put('projects',{...f.p,when:'campaign'});await f.engine.tick();assert.equal(f.messages().length,0);assert.match(f.engine.snapshot().projects[0].waiting.reason,/campaign/);

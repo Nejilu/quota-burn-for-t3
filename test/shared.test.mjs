@@ -161,6 +161,51 @@ test('the quota Codex reports itself is used at once, for its own account only',
   }finally{f.close();}
 });
 
+// T3 reads an account again on demand: `used` is what the provider counts by then.
+function rereads(f,account,used=[]){
+  const calls=[];f.t3.reread=async ids=>{calls.push(ids);await f.slow;if(f.down)throw Error('T3 is restarting');account.checkedAt=now();if(used.length)account.session.usedPercent=used.shift();};return calls;
+}
+const next=(f,account='i')=>f.engine.gate.decide({provider:'codex',session:'session-mine',id:'h'+Math.random(),account});
+test('close to a limit, the quota is read again before each request',async()=>{
+  const f=pair();try{
+    await mine(f);const calls=rereads(f,f.a,[89,97]);f.b.session.usedPercent=98;
+    f.a.session.usedPercent=80;assert.deepEqual(await next(f),{hold:false});assert.equal(calls.length,0);
+    // The known quota leaves room. The request that just ended does not.
+    f.a.session.usedPercent=89;assert.deepEqual(await next(f),{hold:false});
+    assert.deepEqual(await next(f),{hold:true,until:f.a.session.resetsAt});assert.deepEqual(calls,[['i'],['i']]);
+    assert.equal(f.engine.gate.list().length,1);
+    // Resume ignores the limit until the reset: no more reading.
+    f.engine.gate.release('mine');assert.deepEqual(await next(f),{hold:false});assert.equal(calls.length,2);
+  }finally{f.close();}
+});
+test('a slow reading is not a hold, and a failed one never blocks the conversation',async()=>{
+  const f=pair();try{
+    await mine(f);let arrived;f.slow=new Promise(r=>{arrived=r;});const calls=rereads(f,f.a,[97]);f.b.session.usedPercent=98;f.a.session.usedPercent=92;
+    const ask=()=>f.engine.gate.decide({provider:'codex',session:'session-mine',id:'same',account:'i'});
+    assert.deepEqual(await ask(),{hold:true,until:null,checking:true});assert.equal(f.engine.gate.list().length,0);assert.equal(f.store.events().filter(e=>e.kind==='hold').length,0);
+    arrived();assert.deepEqual(await ask(),{hold:true,until:f.a.session.resetsAt});assert.equal(calls.length,1,'one reading for one request');
+    f.down=true;f.a.session.usedPercent=92;assert.deepEqual(await next(f),{hold:false});
+  }finally{f.close();}
+});
+test('the average cost of the last requests stays inside the limit',async()=>{
+  const f=pair();try{
+    await mine(f);rereads(f,f.a,[90,92,94,95]);f.b.session.usedPercent=98;f.a.session.usedPercent=90;
+    for(let i=0;i<3;i++)assert.deepEqual(await next(f),{hold:false});
+    // 5% left, and the last requests cost 1.7% each: the next one would leave 3.3%.
+    f.store.put('policies',{...f.store.get('policies','a'),sessionReserve:4});assert.deepEqual(await next(f),{hold:true,until:f.a.session.resetsAt});
+    // The same after a restart. A new session starts from zero.
+    const {Engine}=await import('../server/engine.mjs'),again=new Engine(f.store,f.t3);assert.ok(Math.abs(again.accounts()[0].session.perRequest-5/3)<1e-9);
+    f.a.session=fresh();assert.equal(f.engine.accounts()[0].session.perRequest,undefined);assert.deepEqual(await next(f),{hold:false});
+  }finally{f.close();}
+});
+test('a goal is held on the new reading, before the scheduler sees it',async()=>{
+  const f=await started();try{
+    rereads(f,f.a,[97]);f.b.session.usedPercent=98;f.a.session.usedPercent=93;assert.deepEqual(await f.ask('i'),{hold:true,until:f.a.session.resetsAt});
+    await f.engine.pollRuns();assert.equal(f.engine.runs()[0].status,'held');
+    f.b.session=fresh();await f.engine.pollRuns();assert.equal((await f.ask('i')).account,'j');assert.equal(f.stops(),0);
+  }finally{f.close();}
+});
+
 test('the interface lists every T3 conversation and explains what happens at a limit',()=>{
   const instance=(id,shared)=>({id,name:id,driver:'codex',shared}),pool=instance('pool',['i','j']),policy=(holdConversations=false)=>({holdConversations});
   const state={accounts:[{id:'a',name:'A',instances:[instance('i'),pool],policy:policy(),session:{usedPercent:40},weekly:{usedPercent:10}},{id:'b',name:'B',instances:[instance('j'),pool],policy:policy(true),weekly:{usedPercent:20}}],

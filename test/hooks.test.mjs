@@ -236,6 +236,10 @@ test('the hook sends identifiers only, waits while held and never blocks when Bu
   assert.deepEqual(Object.keys(sent[0][1]).sort(),['id','provider','session']);assert.equal(sent[0][2],'Bearer t');
   assert.equal(await runHook('claude',{session_id:'s'},config,{fetcher:async()=>{throw Error('offline');}}),'unreachable');
   assert.equal(await runHook('antigravity',{session_id:'s'},config,{fetcher}),'skipped');
+  // Waiting for a quota reading is not a hold: the agent continues if Quotaburn stops then.
+  const checks=[{hold:true,until:null,checking:true},{hold:false}],asks=[];
+  assert.equal(await runHook('codex',{session_id:'s'},config,{sleep:async ms=>{asks.push(ms);},fetcher:async()=>({ok:true,json:async()=>checks.shift()})}),'allowed');assert.ok(asks[0]<1000);
+  let once=true;assert.equal(await runHook('codex',{session_id:'s'},config,{sleep:async()=>{},fetcher:async()=>{if(once){once=false;return{ok:true,json:async()=>({hold:true,until:null,checking:true})};}throw Error('offline');}}),'unreachable');
   let clock=0,first=true;
   assert.equal(await runHook('claude',{session_id:'s'},config,{now:()=>clock,sleep:async()=>{clock+=60000;},fetcher:async()=>{if(first){first=false;return{ok:true,json:async()=>({hold:true,until:new Date(3600000).toISOString()})};}throw Error('offline');}}),'released');
   assert.ok(clock>4000000&&clock<4400000);

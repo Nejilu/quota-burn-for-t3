@@ -1,7 +1,7 @@
 import { overlappingWorkspace } from './platform.mjs';
 import { randomUUID } from 'node:crypto';
 import { isBusy, userIntervened, campaignEnd, plan, quotaWindowsValid, weeklyKeep } from './planner.mjs';
-import { extraQuotaBlock,readingMaxAge,unstarted } from './providers.mjs';
+import { extraQuotaBlock,readingMaxAge,sessionSpent,unstarted } from './providers.mjs';
 import { nativeSessions } from './gate.mjs';
 import { earliest,nextAccount,otherAccounts,sharedAccounts,staysOn } from './shared.mjs';
 import { goalKind,persistentEffort } from './goals.mjs';
@@ -104,7 +104,7 @@ function finish(engine,run,p,status,reason){
 }
 
 function holdUntil(a,policy,{stale,limit}){
-  if(stale||!limit||!a?.session||100-a.session.usedPercent>policy.sessionReserve)return null;
+  if(stale||!limit||!sessionSpent(a?.session,policy.sessionReserve))return null;
   return a.session.resetsAt||null;
 }
 
@@ -161,7 +161,7 @@ export async function pollNativeRun(run,{changed=false}={}) {
   const expired=run.maxMinutes>0&&Date.now()-Date.parse(latestNative?.startedAt||run.startedAt)-heldMs>run.maxMinutes*60000;
   const stale=!a||!a.checkedAt||!Number.isFinite(Date.parse(a.checkedAt))||Date.now()-Date.parse(a.checkedAt)>readingMaxAge(a,300000);
   const invalidQuota=a&&(!quotaWindowsValid(a)||['auth','unknown'].includes(plan(a,policy,c).code)||Date.parse(a.checkedAt)>Date.now()+60000||[a.session,a.weekly].some(w=>w&&!unstarted(w)&&(!Number.isFinite(Date.parse(w.resetsAt))||Date.parse(w.resetsAt)<=Date.now())));
-  const limit=a&&(invalidQuota||extraQuotaBlock(a,policy)||a.unavailable||!a.weekly||100-a.weekly.usedPercent<=keep||a.session&&100-a.session.usedPercent<=policy.sessionReserve);
+  const limit=a&&(invalidQuota||extraQuotaBlock(a,policy)||a.unavailable||!a.weekly||100-a.weekly.usedPercent<=keep||sessionSpent(a.session,policy.sessionReserve));
   const shareUsed=!c&&a?.weekly&&100-a.weekly.usedPercent<=keep&&100-a.weekly.usedPercent>policy.weeklyReserve;
   // The weekly budget ends the work. Other limits only suspend it.
   const extra=a&&extraQuotaBlock(a,policy);
@@ -170,7 +170,7 @@ export async function pollNativeRun(run,{changed=false}={}) {
   const others=otherAccounts(this,run),source=sharedAccounts(this.accounts(),run.instanceId).find(m=>m.account.id===run.accountId)?.source;
   const refused=!!source&&!!this.gate?.failed(source);
   // Keep the account that waited, when its own session is about to start again.
-  const stays=!!source&&this.profile(run.instanceId).stay&&limit&&!stale&&!refused&&!spent&&!extra&&!a.unavailable&&100-a.session?.usedPercent<=policy.sessionReserve&&staysOn(a.session.resetsAt,!!run.heldSince);
+  const stays=!!source&&this.profile(run.instanceId).stay&&limit&&!stale&&!refused&&!spent&&!extra&&!a.unavailable&&sessionSpent(a.session,policy.sessionReserve)&&staysOn(a.session.resetsAt,!!run.heldSince);
   const wish=!changed&&working&&!run.stopReason&&source?this.gate?.wish(run.instanceId,run.threadId,source):null,wished=wish&&others.find(m=>m.source===wish&&m.ready);
   if(wish&&!wished)this.gate.dropWish(run.instanceId,wish);
   if(!changed&&working&&!run.stopReason&&(wished||!stays&&(limit||stale||refused))){

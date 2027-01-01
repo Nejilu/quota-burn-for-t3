@@ -1,6 +1,6 @@
 // Agent hooks ask this gate before their next step. A held step keeps the T3
 // turn open and resumes in place, without Stop or a follow-up message.
-import { driverOf,readingMaxAge,unstarted } from './providers.mjs';
+import { driverOf,readingMaxAge,sessionSpent,unstarted } from './providers.mjs';
 import { activeStatuses,isBusy } from './planner.mjs';
 import { earliest,sessionRoom,sharedAccounts,staysOn,SWITCH_ROOM } from './shared.mjs';
 import { goalThreads } from './goals.mjs';
@@ -13,11 +13,19 @@ const LOOKUP_MS=5000;
 const FRESH_MS=300000;
 // Without a new reading, release a conversation this long after its known reset.
 const UNREAD_MS=600000;
+// The quota Codex reports with a request does not include that request. Close to a
+// limit, read the quota again before the next one. Points above the limit:
+const CLOSE_POINTS={session:8,weekly:1};
+// One answer waits this long for the reading, and a hook at most CHECK_MS in all.
+const ANSWER_MS=2000,CHECK_MS=10000;
+// Requests in the average cost, and the fewest that give one.
+const PACE_REQUESTS=8,PACE_MIN=2,SAME_RESET_MS=120000;
 // Wait before trying an account again after a failed change.
 const FAILED_MS=300000;
 
 export const nativeSessions=thread=>[...new Set((thread?.providerThreads||[]).map(t=>t.nativeThreadRef?.nativeId).filter(Boolean))];
 
+const sameReset=(a,b)=>Math.abs(Date.parse(a.resetsAt)-Date.parse(b.resetsAt))<=SAME_RESET_MS;
 const recent=(account,now)=>!!account&&!account.unavailable&&now-Date.parse(account.checkedAt)<=readingMaxAge(account,FRESH_MS);
 // Limits for conversations the user started. Unlike managed work, an unknown
 // quota never blocks them; it only keeps an existing hold in place.
@@ -25,7 +33,7 @@ export function conversationLimit(account,policy,now=Date.now(),held=null){
   if(!recent(account,now))return held?.until&&now-Date.parse(held.until)<UNREAD_MS?held:null;
   const hits=[];
   for(const [window,keep,kind] of [[account.session,policy.sessionReserve,'session'],[account.weekly,policy.weeklyReserve,'weekly']]){
-    if(!window||unstarted(window)||!Number.isFinite(window.usedPercent)||100-window.usedPercent>keep)continue;
+    if(!window||unstarted(window)||!Number.isFinite(window.usedPercent)||!(kind==='session'?sessionSpent(window,keep):100-window.usedPercent<=keep))continue;
     const reset=Date.parse(window.resetsAt);
     // The window ended after this reading. Wait for the next one if already held.
     if(Number.isFinite(reset)&&reset<=now){if(held&&now-reset<UNREAD_MS)hits.push(held);continue;}
@@ -44,17 +52,47 @@ function reading(limits,now){
   return windows.session||windows.weekly?{at,...windows}:null;
 }
 
+export const closeToLimit=(account,policy)=>[['session',policy.sessionReserve],['weekly',policy.weeklyReserve]].some(([kind,keep])=>100-account[kind]?.usedPercent-keep<=CLOSE_POINTS[kind]);
+
 // The limit behind a hold. A pause chosen by the user is not one.
 const heldLimit=(waiter,account)=>waiter?.accountId!==account.id?null:waiter.pause?waiter.limit:waiter;
 
 export class Gate {
-  constructor(engine){this.engine=engine;this.answered={};this.waiters=new Map();this.seen=new Map();this.sessions=new Map();this.missed=new Map();this.skipped=new Map();this.refused=new Map();this.readings=new Map();}
+  constructor(engine){this.engine=engine;this.answered={};this.waiters=new Map();this.seen=new Map();this.sessions=new Map();this.missed=new Map();this.skipped=new Map();this.refused=new Map();this.readings=new Map();this.checks=new Map();this.rereads=new Map();this.order=0;this.paces=new Map(engine.store.list('paces').map(p=>[p.id,p]));}
   // The account with its most recent quota, from T3 or from Codex itself.
   latest(account){
     const r=account.instances?.filter(i=>!i.shared).map(i=>this.readings.get(i.id)).find(Boolean);
-    if(!r||account.unavailable||r.at<=Date.parse(account.checkedAt))return account;
+    if(!r||account.unavailable||r.at<=Date.parse(account.checkedAt))return this.withPace(account);
     const merge=kind=>account[kind]&&r[kind]?{...account[kind],...r[kind]}:account[kind];
-    return {...account,session:merge('session'),weekly:merge('weekly'),checkedAt:new Date(r.at).toISOString()};
+    return this.withPace({...account,session:merge('session'),weekly:merge('weekly'),checkedAt:new Date(r.at).toISOString()});
+  }
+  // The average cost of a request in this session, once measured close to the limit.
+  withPace(account){
+    const pace=this.paces.get(account.id),steps=pace?pace.used.length-1:0;
+    if(steps<PACE_MIN||!account.session||!sameReset(pace,account.session))return account;
+    return {...account,session:{...account.session,perRequest:(pace.used.at(-1)-pace.used[0])/steps}};
+  }
+  // One more request ended, and this is the new reading.
+  measure(account){
+    const {usedPercent:used,resetsAt}=account?.session||{};if(!Number.isFinite(used)||!resetsAt)return;
+    const old=this.paces.get(account.id),follows=old&&sameReset(old,account.session)&&used>=old.used.at(-1);
+    const pace={id:account.id,resetsAt,used:[...(follows?old.used:[]),used].slice(-PACE_REQUESTS-1)};
+    this.paces.set(account.id,pace);this.engine.store.put('paces',pace);
+  }
+  // True once the quota was read after this hook started, or when no reading came in time.
+  async reread(account,order,wait){
+    const end=Date.now()+wait;
+    for(;;){
+      let read=this.rereads.get(account.id);
+      if(!read||read.done&&read.order<=order){
+        read={order:++this.order,done:false};this.rereads.set(account.id,read);
+        const ids=account.instances.filter(i=>!i.shared).map(i=>i.id),current=read;
+        read.promise=(async()=>this.engine.t3.reread(ids))().catch(()=>{current.failed=true;}).finally(()=>{current.done=true;});
+      }
+      if(read.done&&read.order>order)return read.failed?null:true;
+      const left=end-Date.now();if(left<=0)return false;
+      let timer;await Promise.race([read.promise,new Promise(r=>{timer=setTimeout(r,left);})]);clearTimeout(timer);
+    }
   }
   // The account a shared profile runs on. It stays the same between two turns.
   used(source){
@@ -146,8 +184,20 @@ export class Gate {
       if(!this.failed(failed,now))this.engine.store.log('account',`Could not change to account: ${this.name(failed)}`,{},'error');
       this.refused.set(failed,now+FAILED_MS);
     }
-    let target=await this.managed(driver,ids,now,source);
-    if(target===undefined)target=source?await this.shared(ids,source,previous,now):await this.conversation(driver,ids,previous,now);
+    const find=async checked=>{
+      const target=await this.managed(driver,ids,now,source,checked);
+      return target!==undefined?target:source?this.shared(ids,source,previous,now,checked):this.conversation(driver,ids,previous,now,checked);
+    };
+    let target=await find(false);
+    if(target?.check){
+      const asked=this.checks.get(id)||{at:now,order:this.order};this.checks.set(id,asked);
+      const read=await this.reread(target.check,asked.order,ANSWER_MS);
+      if(read===false&&Date.now()-asked.at<CHECK_MS)return {hold:true,until:null,checking:true};
+      this.checks.delete(id);
+      if(this.checks.size>200)this.checks.clear();
+      if(read)this.measure(this.engine.accounts().find(a=>a.id===target.check.id));
+      target=await find(true);
+    }
     if(source&&previous?.use===source&&!previous.runId)this.engine.store.log('account',`Account changed to ${this.name(source)}: ${previous.title}`,{threadId:previous.threadId});
     if(!target){this.waiters.delete(id);return {hold:false};}
     if(!previous&&!target.runId&&!target.use&&!this.live(now).some(w=>w.threadId===target.threadId))
@@ -159,7 +209,7 @@ export class Gate {
   name(source){const accounts=this.engine.accounts(),a=accounts.find(a=>a.instances.some(i=>i.id===source));return !a?.name?source:accounts.some(o=>o!==a&&o.name===a.name)?`${a.name} · ${source}`:a.name;}
 
   // Undefined when Quotaburn did not start this conversation, null to continue.
-  async managed(driver,ids,now,source){
+  async managed(driver,ids,now,source,checked){
     const runs=this.engine.runs().filter(r=>r.wireProtocol===2&&activeStatuses.includes(r.status)&&r.driver===driver);
     for(const run of runs){
       let known=run.nativeSessions?.some(s=>ids.includes(s));
@@ -176,7 +226,12 @@ export class Gate {
       if(hold)return {...target,reason:hold.reason,until:hold.until||null};
       const wanted=source&&sharedAccounts(this.engine.accounts(),run.instanceId).find(m=>m.account.id===latest.accountId)?.source;
       if(wanted&&wanted!==source)return {...target,reason:'Changing account.',until:null,...(this.failed(wanted,now)?{}:{use:wanted})};
-      return null;
+      // The scheduler acts on the new reading within seconds. Wait for it at the limit.
+      const account=this.engine.accounts().find(a=>a.id===latest.accountId),policy=account&&this.engine.policy(account.id);
+      if(driver!=='codex'||!account||!closeToLimit(account,policy))return null;
+      if(!checked)return {check:account};
+      const limit=conversationLimit(account,policy,Date.now());
+      return limit&&{...target,reason:limit.reason,until:limit.until};
     }
     return undefined;
   }
@@ -186,30 +241,34 @@ export class Gate {
     this.missed.set(key,now);return true;
   }
 
-  async conversation(driver,ids,previous,now){
+  async conversation(driver,ids,previous,now,checked){
     const engine=this.engine,goal=engine.activeGoal(),mine=a=>!!goal&&a.instances.some(i=>goal.instanceIds.includes(i.id));
     const limited=engine.accounts().filter(a=>driverOf(a)===driver).map(a=>{
       const policy=engine.policy(a.id);
       return (policy.holdConversations||mine(a))&&{account:a,limit:conversationLimit(a,policy,now,heldLimit(previous,a))};
     }).filter(x=>x?.limit);
+    const close=checked||driver!=='codex'?[]:engine.accounts().filter(a=>driverOf(a)===driver&&recent(a,now)&&!limited.some(x=>x.account.id===a.id)&&(engine.policy(a.id).holdConversations||mine(a))&&closeToLimit(a,engine.policy(a.id)));
     const own=engine.accounts().filter(a=>driverOf(a)===driver).flatMap(a=>a.instances.map(i=>i.id));
     const pauses=engine.store.list('pauses').map(p=>p.instanceId).filter(id=>own.includes(id));
-    if(!limited.length&&!pauses.length)return null;
-    const thread=await this.thread(ids,[...limited.flatMap(x=>x.account.instances.map(i=>i.id)),...pauses],now);
+    if(!limited.length&&!pauses.length&&!close.length)return null;
+    const thread=await this.thread(ids,[...[...limited.map(x=>x.account),...close].flatMap(a=>a.instances.map(i=>i.id)),...pauses],now);
     if(!thread)return null;
     // The active goal waits at the limits even where other conversations do not.
-    const uses=a=>a.instances.some(i=>i.id===thread.instanceId),hit=limited.find(x=>uses(x.account)&&(engine.policy(x.account.id).holdConversations||goalThreads(goal).includes(thread.threadId)));
+    const uses=a=>a.instances.some(i=>i.id===thread.instanceId),waits=a=>uses(a)&&(engine.policy(a.id).holdConversations||goalThreads(goal).includes(thread.threadId)),hit=limited.find(x=>waits(x.account));
     const target={...thread,accountId:hit?.account.id||engine.accounts().find(uses)?.id||null},paused=this.paused(target,hit?.limit);
     if(paused)return paused;
-    return hit&&!((this.skipped.get(thread.threadId)||0)>now)?{...target,reason:hit.limit.reason,until:hit.limit.until}:null;
+    if((this.skipped.get(thread.threadId)||0)>now)return null;
+    const check=close.find(waits);
+    return hit?{...target,reason:hit.limit.reason,until:hit.limit.until}:check?{check}:null;
   }
   // Several accounts share this profile. At the limit of the account in use, continue
   // on another one, or wait for the first reset when none has quota left.
-  async shared(ids,source,previous,now){
+  async shared(ids,source,previous,now,checked){
     const engine=this.engine,accounts=engine.accounts(),limit=a=>conversationLimit(a,engine.policy(a.id),now,heldLimit(previous,a));
     const current=accounts.find(a=>a.instances.some(i=>i.id===source)),reached=current&&limit(current);
+    const close=!checked&&!!current&&!reached&&recent(current,now)&&closeToLimit(current,engine.policy(current.id));
     const profiles=current?.instances.filter(i=>i.shared).map(i=>i.id);
-    if(!current||!reached&&!engine.store.list('pauses').length&&!profiles.some(id=>engine.profile(id).use))return null;
+    if(!current||!reached&&!close&&!engine.store.list('pauses').length&&!profiles.some(id=>engine.profile(id).use))return null;
     const thread=await this.thread(ids,profiles,now);
     if(!thread)return null;
     const target={...thread,accountId:current.id},paused=this.paused(target,reached);
@@ -220,7 +279,8 @@ export class Gate {
       if(member&&!this.unusable(member,now))return {...target,reason:'Changing account.',until:null,use:wish};
       this.dropWish(thread.instanceId,wish);
     }
-    if(!reached||(this.skipped.get(thread.threadId)||0)>now)return null;
+    if((this.skipped.get(thread.threadId)||0)>now)return null;
+    if(!reached)return close?{check:current}:null;
     const others=sharedAccounts(accounts,thread.instanceId).filter(m=>m.account!==current&&m.account.authStatus==='authenticated'&&!this.failed(m.source,now))
       .map(m=>({...m,policy:engine.policy(m.account.id),limit:limit(m.account)})).filter(m=>!m.policy.paused&&recent(m.account,now));
     const next=others.filter(m=>!m.limit&&sessionRoom(m.account,m.policy.sessionReserve)>=SWITCH_ROOM).sort((a,b)=>sessionRoom(b.account,b.policy.sessionReserve)-sessionRoom(a.account,a.policy.sessionReserve))[0];

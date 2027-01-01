@@ -11,7 +11,7 @@ import { Gate } from './gate.mjs';
 import { otherAccounts,sharedAccounts } from './shared.mjs';
 import { withCodex,creditsView } from './codex.mjs';
 import { withClaude } from './claude.mjs';
-import { providerOf,driverOf,extraQuotaBlock,readingMaxAge,afterReset } from './providers.mjs';
+import { providerOf,driverOf,extraQuotaBlock,readingMaxAge,sessionSpent,afterReset } from './providers.mjs';
 import { englishRecord } from './legacy-messages.mjs';
 import { VERSION } from './paths.mjs';
 import { Usage } from './usage.mjs';
@@ -142,7 +142,7 @@ export class Engine {
         const a=this.accounts().find(a=>a.id===run.accountId),c=run.campaignId?this.store.get('campaigns',run.campaignId):null;const decision=a?plan(a,this.policy(a.id),c):null;
         const expired=run.maxMinutes>0&&Date.now()-Date.parse(run.startedAt)>run.maxMinutes*60000;
         const stale=!a||Date.now()-Date.parse(a.checkedAt)>readingMaxAge(a,300000);
-        const reserveWeekly=a?.weekly?weeklyKeep(run,a,this.policy(a.id)):this.policy(run.accountId).weeklyReserve,reserveSession=this.policy(run.accountId).sessionReserve;const hard=!!a&&(extraQuotaBlock(a,{weeklyReserve:reserveWeekly,sessionReserve:reserveSession})||a.unavailable||!a.weekly||!a.session||100-a.weekly.usedPercent<=reserveWeekly||100-a.session.usedPercent<=reserveSession||c?.status==='completed'||(campaignEnd(c)&&Date.parse(campaignEnd(c))<=Date.now())||(c?.maxPoints!=null&&(c.consumedPoints||0)>=c.maxPoints));
+        const reserveWeekly=a?.weekly?weeklyKeep(run,a,this.policy(a.id)):this.policy(run.accountId).weeklyReserve,reserveSession=this.policy(run.accountId).sessionReserve;const hard=!!a&&(extraQuotaBlock(a,{weeklyReserve:reserveWeekly,sessionReserve:reserveSession})||a.unavailable||!a.weekly||!a.session||100-a.weekly.usedPercent<=reserveWeekly||sessionSpent(a.session,reserveSession)||c?.status==='completed'||(campaignEnd(c)&&Date.parse(campaignEnd(c))<=Date.now())||(c?.maxPoints!=null&&(c.consumedPoints||0)>=c.maxPoints));
         if(run.status!=='interrupting'&&(expired||stale||hard)){await this.t3.interrupt(run.threadId,run.turnId);run.status='interrupting';run.stopReason=expired?'Maximum turn duration reached.':stale?'Quotas have been unavailable for too long.':c?.reason||decision?.reason||'Usage limit reached.';if(expired){project.state='paused';project.reason=run.stopReason;this.store.put('projects',project);}}
         this.store.put('runs',run);continue;
       }

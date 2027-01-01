@@ -9,7 +9,7 @@ import { connect } from 'node:net';
 import { dirname,join,resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const POLL_MS=3000,FIRST_TIMEOUT_MS=3000,TIMEOUT_MS=10000;
+const POLL_MS=3000,CHECKING_MS=200,FIRST_TIMEOUT_MS=3000,TIMEOUT_MS=10000;
 // If Quotaburn disappears during a hold, continue after the known reset.
 const LOST_MS=1800000,AFTER_RESET_MS=600000;
 
@@ -41,6 +41,8 @@ export async function runHook(provider,input,config,{fetcher=fetch,sleep=ms=>new
       if(!response.ok)throw Error('Unavailable');
       const result=await response.json();
       if(result.hold!==true)return held?'resumed':'allowed';
+      // Close to a limit, Quotaburn reads the quota again first. This is not a hold.
+      if(result.checking===true&&!held){await sleep(CHECKING_MS);continue;}
       held=true;lostAt=null;until=Number.isFinite(Date.parse(result.until))?Date.parse(result.until):null;failed=undefined;
       if(account&&result.account){
         const change=await ask(relay,{use:result.account}).catch(()=>null);

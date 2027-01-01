@@ -27,6 +27,12 @@ the values of conversations. The weekly quota that goals had to keep becomes an
 unscheduled part of the weekly plan, so that goals do not spend more than before. An
 account excluded from automatic scheduling becomes a paused account.
 
+**Precision with Codex.** A request counts only once it has ended, and Codex reports the
+quota from before it. From 8 points above the 5-hour limit, and 1 point above the
+weekly one, Quotaburn therefore reads the quota again before each request, which takes
+about 2 seconds. It also stops when the average cost of the last requests would go past
+the 5-hour limit. One unusually large request can still use 2 or 3 points more.
+
 **Pause account**, behind the gear of an account, stops all use by Quotaburn, including by
 a shared profile.
 
@@ -179,8 +185,8 @@ the default choice, is a reset of the account in use within five minutes.
   conversation again, except its common instructions. With GPT-6.3 Astra on ChatGPT Plus,
   this took 5 to 8% of a 5-hour quota for 110,000 to 170,000 tokens.
 - An account with less than 10% of its 5-hour quota to spend is not used.
-- Codex reports its quota after each request, and the relay passes it on. A single long
-  request can still go past a limit.
+- Quotaburn reads the quota again before each request [close to a limit](#limits). A single
+  long request can still go past it.
 - An account with an unknown quota is not used.
 - After a failed change, that account is not tried again for five minutes.
 
