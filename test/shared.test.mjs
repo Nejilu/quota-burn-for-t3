@@ -10,7 +10,7 @@ import {T3Adapter} from '../server/t3.mjs';
 import {sharedProfiles} from '../server/shared.mjs';
 import {Relay,parseAccounts} from '../hooks/relay.mjs';
 import {askRelay,runHook} from '../hooks/hook.mjs';
-import {conversationChoices,goalProfiles,primaryInstance,profileAccounts,toggleProfile,conversations} from '../src/accounts.mjs';
+import {conversationChoices,project,threadAccount,goalProfiles,primaryInstance,profileAccounts,toggleProfile,conversations} from '../src/accounts.mjs';
 
 const later=h=>new Date(Date.now()+h*3600000).toISOString(),now=()=>new Date().toISOString();
 // Accounts A and B behind one profile named pool.
@@ -327,5 +327,25 @@ test('a goal follows the chosen account in the same turn',async()=>{
     f.engine.setProfile('pool',{use:'b'});await f.engine.pollRuns();assert.equal(f.engine.runs()[0].accountId,'b');
     assert.equal((await f.ask('i')).account,'j');assert.deepEqual(await f.ask('j'),{hold:false});await f.engine.pollRuns();
     assert.equal(f.engine.runs()[0].accountId,'b');assert.equal(f.engine.snapshot().profiles.pool.next,null);assert.equal(f.stops(),0);assert.equal(f.sent(),1);
+  }finally{f.close();}
+});
+
+test('the overview places conversations on the account in use and estimates when its quota ends',()=>{
+  const state={profiles:{pool:{using:'b'}},accounts:[{id:'a',instances:[{id:'i'},{id:'pool'}]},{id:'b',instances:[{id:'j'},{id:'pool'}]}]};
+  assert.deepEqual(['i','pool','other'].map(id=>threadAccount(state,id)),['a','b',null]);
+  const m=60000,now=1000*m,reset=now+200*m,falling=[[now-60*m,100],[now-40*m,80],[now-20*m,60],[now,40]];
+  // One point per minute: 37 points above the limit last 37 minutes.
+  assert.deepEqual(project(falling,now,reset,true,3),[[now,40],[now+37*m,3],[reset,3],[reset,100]]);
+  assert.deepEqual(project(falling,now,now+10*m,true,3),[[now,40],[now+10*m,30],[now+10*m,100]]);
+  // Nothing runs, or the quota just came back: the level stays the same.
+  for(const args of [[falling,false],[[[now-20*m,5],[now-5*m,100],[now,98]],true]])assert.equal(project(args[0],now,reset,args[1],3)[1][1],args[0].at(-1)[1]);
+  assert.deepEqual(project(falling,now,NaN,true,3),[]);assert.deepEqual(project([],now,reset,true,3),[]);
+});
+test('the quota history covers one day with one reading every ten minutes',()=>{
+  const f=pair();try{
+    const at=h=>new Date(Date.UTC(2030,0,1)+h*3600000).toISOString(),real=Date.now;Date.now=()=>Date.parse(at(48));
+    try{for(const h of [1,30,30.02,30.1,30.2,47])f.store.sample({id:'a',checkedAt:at(h),session:{usedPercent:h},weekly:{usedPercent:1}});f.store.sample({id:'a',checkedAt:at(47.5),weekly:{usedPercent:9}});
+      assert.deepEqual(f.store.history('a').map(h=>h.used),[30.1,30.2,47,9]);
+    }finally{Date.now=real;}
   }finally{f.close();}
 });

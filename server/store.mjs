@@ -23,7 +23,8 @@ export class Store {
   log(kind,message,data={},level='info') { this.db.prepare('INSERT INTO events(at,level,kind,message,data) VALUES(?,?,?,?,?)').run(new Date().toISOString(),level,kind,message,JSON.stringify(data)); this.db.prepare('DELETE FROM events WHERE id < (SELECT COALESCE(MAX(id),0)-3000 FROM events)').run(); }
   events(limit=100) { return this.db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT ?').all(limit).map(r=>({...r,data:JSON.parse(r.data)})); }
   sample(account) { this.db.prepare('INSERT INTO samples(account,at,session,weekly,epoch) VALUES(?,?,?,?,?)').run(account.id,account.checkedAt,account.session?.usedPercent??null,account.weekly?.usedPercent??null,account.weekly?.resetsAt??null); this.db.prepare("DELETE FROM samples WHERE at < datetime('now','-30 days')").run(); }
-  history(id) { return this.db.prepare('SELECT at,session,weekly FROM samples WHERE account=? ORDER BY id DESC LIMIT 168').all(id).reverse(); }
+  // The last reading of every ten minutes, over the last day.
+  history(id) { return this.db.prepare('SELECT at,COALESCE(session,weekly) AS used FROM samples WHERE id IN (SELECT MAX(id) FROM samples WHERE account=? AND at>=? GROUP BY substr(at,1,15)) ORDER BY at').all(id,new Date(Date.now()-86400000).toISOString()); }
   settings() { return this.get('settings','global') || {id:'global',mode:'observe',pollSeconds:60,updatedAt:new Date().toISOString()}; }
   close(){this.db.close();}
 }
