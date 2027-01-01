@@ -63,6 +63,13 @@ test('resets, corrections and late work are read correctly',()=>{
   work(m,'x',MIN,T0);assert.deepEqual(read(m,3,at(17),T0+21*MIN),[['',1]]);
   work(m,'x',MIN,T0);work(m,'y',MIN,T0+60*MIN);assert.deepEqual(read(m,4,at(17),T0+61*MIN),[['y',1]]);
 });
+test('the previous week, reported again around a reset, is not counted twice',()=>{
+  const at=(d,m=0)=>iso(T0+d*86400000+m*MIN),m={work:{}},spent=(used,reset,minute)=>read(m,used,reset,T0+minute*MIN).reduce((n,[,p])=>n+p,0);
+  // Real sequence: 99%, unused week, 99% again for three minutes, then the new week starts.
+  assert.deepEqual([[98,at(4),0],[99,at(4),1],[0,at(7),2],[99,at(4),3],[99,at(4),5],[0,at(7,6),6],[1,at(7,70),70],[3,at(7,70),90]].map(x=>spent(...x)),[0,1,0,0,0,0,1,2]);
+  // A date that really moved back is accepted after half an hour, without counting its past.
+  assert.deepEqual([[40,at(5),100],[41,at(5),120],[41,at(5),131],[43,at(5),140]].map(x=>spent(...x)),[0,0,0,2]);
+});
 test('a shared profile pays on the account in use, and a managed turn on its own',()=>{
   const f=setup(thread('x',{modelSelection:{instanceId:'pool'}}));try{
     const pool={id:'pool',driver:'codex',shared:['i','j'],models:[]},b={...structuredClone(f.a),id:'b',instances:[{...f.a.instances[0],id:'j'},pool]};

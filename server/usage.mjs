@@ -7,6 +7,8 @@ const FLUSH_MS=30000;
 const GAP_MS=600000;
 // A provider can report work a few minutes late, never much later.
 const LATE_MS=1200000,SAME_RESET_MS=300000;
+// Around a reset, Codex can report the previous week again for a few minutes.
+const PREVIOUS_MS=1800000;
 const KIND='meters',CLOCK='clock';
 const hourOf=at=>new Date(at).toISOString().slice(0,13);
 
@@ -18,7 +20,13 @@ export function work(meter,thread,ms,now) {
 // Codex reports whole numbers, so a step pays for all the work since the last step.
 // Several conversations share it by working time. Without any, it was spent elsewhere.
 export function read(meter,used,resetsAt,now) {
-  const reset=Date.parse(resetsAt)||0,before=meter.used;
+  const reset=Date.parse(resetsAt)||0;let before=meter.used;
+  if(before!==undefined&&reset<meter.reset-SAME_RESET_MS){
+    meter.previousAt??=now;if(now-meter.previousAt<PREVIOUS_MS)return [];
+    // It lasts: the provider really moved the date. Start again from this reading.
+    before=undefined;
+  }
+  delete meter.previousAt;
   const moved=Math.abs(reset-(meter.reset||0))>SAME_RESET_MS,restarted=used<before-5||moved&&used<before;
   const spent=before===undefined?0:restarted?used:Math.max(0,used-before);
   // Providers sometimes correct a reading down by a point: do not count that point twice.
