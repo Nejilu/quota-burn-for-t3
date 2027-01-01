@@ -171,8 +171,10 @@ export async function pollNativeRun(run,{changed=false}={}) {
   const refused=!!source&&!!this.gate?.failed(source);
   // Keep the account that waited, when its own session is about to start again.
   const stays=!!source&&this.profile(run.instanceId).stay&&limit&&!stale&&!refused&&!spent&&!extra&&!a.unavailable&&100-a.session?.usedPercent<=policy.sessionReserve&&staysOn(a.session.resetsAt,!!run.heldSince);
-  if(!changed&&working&&!run.stopReason&&!stays&&(limit||stale||refused)){
-    const next=nextAccount(this,run);
+  const wish=!changed&&working&&!run.stopReason&&source?this.gate?.wish(run.instanceId,run.threadId,source):null,wished=wish&&others.find(m=>m.source===wish&&m.ready);
+  if(wish&&!wished)this.gate.dropWish(run.instanceId,wish);
+  if(!changed&&working&&!run.stopReason&&(wished||!stays&&(limit||stale||refused))){
+    const next=wished||nextAccount(this,run);
     if(next){
       run.accountId=next.account.id;run.campaignId=next.campaignId;delete run.week;run.hold=null;
       this.store.put('runs',run);this.store.put('projects',p);

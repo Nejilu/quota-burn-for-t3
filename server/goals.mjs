@@ -7,7 +7,7 @@ import { activeStatuses,isBusy } from './planner.mjs';
 const IDLE_MS=60000,IGNORED='ignoredGoals';
 
 // "Persistent" is an effort level: one very long turn, without a goal object in T3.
-export const persistentEffort=options=>(options||[]).some(o=>/effort/i.test(o.id)&&o.value==='persistent');
+export const persistentEffort=options=>(options||[]).some(o=>/effort|reason/i.test(o.id)&&/persist/i.test(o.value));
 export const goalKind=thread=>thread?.goal&&thread.goal.status!=='complete'?'goal':persistentEffort(thread?.modelSelection?.options)?'persistent':null;
 export const goalThreads=goal=>[...new Set([goal?.existingThreadId,...Object.values(goal?.bindings||{})].filter(Boolean))];
 export const ownerOf=(goals,threadId)=>goals.find(g=>goalThreads(g).includes(threadId))||null;
@@ -48,7 +48,7 @@ async function discover(engine,thread) {
   const at=new Date().toISOString(),values=settings(thread);
   const goal={id:randomUUID(),origin:'t3',...values,goal:text,nativeObjectives:{[values.instanceIds[0]]:text},existingThreadId:thread.id,workspaceRoot,repositoryRoot:workspaceRoot,
     maxTurns:0,maxMinutes:0,when:'now',state:'paused',reason:null,following:isBusy(thread)?thread.activeRunId||thread.latestRunId:null,createdAt:at,updatedAt:at};
-  if(!goal.following)Object.assign(goal,ending(thread,goal));
+  goal.native=!!thread.goal;if(!goal.following)Object.assign(goal,ending(engine,thread,goal));
   store.put('projects',goal);store.log('project',`Goal found in T3: ${goal.name}`,{projectId:goal.id,threadId:thread.id});
 }
 
@@ -63,13 +63,14 @@ async function follow(engine,goal,thread,now) {
         if(goal.origin==='t3'){goal.goal=instructions({...await engine.t3.readThread(thread.id),title:thread.title});goal.nativeObjectives={[thread.modelSelection.instanceId]:goal.goal};}
         if(goal.state!=='ready')goal.state='paused';goal.reason=null;
       }
-      goal.following=run;
+      goal.following=run;goal.native=false;
     }
+    if(thread.goal)goal.native=true;
   }else if(goal.following){
     const idle=thread.goal?.status==='active'&&!['limited','interrupted','failed'].includes(thread.status);
     if(idle&&!goal.idleSince)goal.idleSince=new Date(now).toISOString();
     if(!idle||now-Date.parse(goal.idleSince)>=IDLE_MS){
-      Object.assign(goal,ending(thread,goal),{following:null,idleSince:null,lastSentMessages:{},nextEligibleAt:null});
+      Object.assign(goal,ending(engine,thread,goal),{following:null,idleSince:null,lastSentMessages:{},nextEligibleAt:null});
       engine.store.log('turn',`${goal.reason||'Turn ended in T3.'} ${goal.name}`,{projectId:goal.id,threadId:thread.id});
     }
   }
@@ -78,7 +79,7 @@ async function follow(engine,goal,thread,now) {
 
 // What a turn started in T3 leaves. An active goal continues after a limit or a
 // restart; a Stop by the user, an error or the end of the work never restarts it.
-function ending(thread,goal) {
+function ending(engine,thread,goal) {
   const status=thread.goal?.status,waits=text=>({state:goal.state==='ready'?'ready':'paused',reason:text});
   if(status==='complete')return {state:'completed',reason:'Completed in T3.'};
   if(thread.status==='limited'||status==='usage_limited'||thread.usageLimitResetAt&&thread.status!=='completed')return waits('Stopped by the usage limit.');
@@ -88,6 +89,10 @@ function ending(thread,goal) {
   if(status==='blocked')return {state:'blocked',reason:thread.goal.lastCheck||'Blocked in T3.'};
   if(status==='paused'||status==='budget_limited')return {state:'paused',reason:'Paused in T3.'};
   if(status==='active')return waits('Idle in T3.');
+  // A status this version does not know: never report it as finished work.
+  if(status)return {state:'paused',reason:'Stopped in T3.'};
+  // Codex and Claude keep a completed goal. Antigravity removes it once it is met.
+  if(goal.origin==='t3'&&goal.native&&engine.accounts().flatMap(a=>a.instances).find(i=>i.id===thread.modelSelection?.instanceId)?.driver!=='antigravity')return {state:'paused',reason:'Goal removed in T3.'};
   // The user changed the effort in T3: this is an ordinary conversation again.
   if(goal.origin!=='t3'&&!goalKind(thread))return {state:'paused',reason:'Human intervention in T3.'};
   return {state:'completed',reason:'Completed in T3.'};

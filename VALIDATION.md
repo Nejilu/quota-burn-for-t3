@@ -60,6 +60,8 @@ reached by raising the thresholds, not by spending the quota.
 
 - A shared Codex profile over real resets or over several days, and two 5-hour windows in
   a row on each account.
+- **Switch** between the accounts of a shared profile. Simulated tests only; it uses the
+  same change as the tests above.
 - Goals started in T3, persistent effort and their continuation after a real limit.
   Simulated tests only.
 

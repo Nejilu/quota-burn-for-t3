@@ -41,9 +41,8 @@ export function conversations(state,profile,managed = []) {
 export function accountLabel(account, accounts = []) {
   if (!account) return 'Account';
   const label = baseLabel(account);
-  const generic = [providerName(account), account.driver, 'Claude'].includes(label);
   const duplicate = accounts.some(other => other.id !== account.id && baseLabel(other) === label);
-  if (!generic && !duplicate) return label;
+  if (!duplicate) return label;
   const profile = primaryInstance(account)?.id || account.instances?.[0]?.id || account.id;
   return profile ? `${label} · ${profile}` : label;
 }
@@ -54,16 +53,8 @@ export function profileAccounts(state,ids) {
   const using = ids.map(id => state.profiles?.[id]?.using).find(Boolean);
   const shared = ids.some(id => state.profiles?.[id]);
   return state.accounts.filter(a => a.instances.some(i => ids.includes(i.id)))
-    .map(a => ({account:a,name:accountLabel(a,state.accounts),session:left(a.session),weekly:left(a.weekly),inUse:shared && a.id === using,shared}));
+    .map(a => ({account:a,name:accountLabel(a,state.accounts),session:left(a.session),weekly:left(a.weekly),spent:left(a.session) != null && left(a.session) <= a.policy.sessionReserve || left(a.weekly) != null && left(a.weekly) <= a.policy.weeklyReserve,inUse:shared && a.id === using,shared}));
 }
-// One sentence for what happens at the limits, the same on every page.
-export function atLimit(state,ids,active = false) {
-  const profile = ids.map(id => state.profiles?.[id]).find(Boolean);
-  if (profile) return `At a limit, continues on the other account. When none has quota left, waits for ${profile.stay ? 'the account in use to start again' : 'the first account to start again'}.`;
-  const on = active || profileAccounts(state,ids).some(a => a.account.policy.holdConversations);
-  return on ? 'At a limit, waits for the reset, then continues.' : 'At a limit, the provider stops it: automatic pauses are off for this account.';
-}
-export const limitsText = policy => `${policy.sessionReserve}% of the 5-hour quota or ${policy.weeklyReserve}% of the weekly quota left`;
 // T3 lists every conversation. A goal uses one that no other goal uses.
 export function conversationChoices(state,item) {
   const groups = state.t3Projects.map(p => ({id:p.id,title:p.title,items:state.t3Threads.filter(t => t.projectId === p.id)

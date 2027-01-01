@@ -132,7 +132,8 @@ your other settings. Codex asks you to approve a new hook: run `codex`, then
 | Weekly limit | Stopped, then replanned | Held if enabled for the account |
 
 The **Conversations** page controls your own T3 conversations, without any goal or
-campaign. Click **Start** for an account to pause them at its limits. You can also **Pause** or **Resume** a running conversation at any time, or keep one
+campaign. Check **Pause at the limit** for an account to pause them at its limits.
+You can also **Pause** or **Resume** a running conversation at any time, or keep one
 paused after the reset. Automatic pauses are off by default. Sessions outside T3 are
 never held. See [Hooks](docs/CONFIGURATION.md#hooks) for details and a separate T3 server.
 
@@ -142,7 +143,8 @@ With two or more ChatGPT accounts, one T3 profile can use them in turn. At the
 limit of one account, the hook holds the turn, the profile changes account, and the
 same turn continues. When every account is at its limit, it waits for a reset. By
 default it waits for the account in use when that costs less than an hour: each account
-then serves two 5-hour windows in a row, with half as many changes.
+then serves two 5-hour windows in a row, with half as many changes. You can also switch
+account yourself on the **Conversations** page.
 
 This needs T3 on Linux and the hook above. See
 [Shared Codex profile](docs/CONFIGURATION.md#shared-codex-profile) for the setup,
@@ -152,9 +154,9 @@ its costs and a warning about OpenAI's terms.
 
 | Mode | Behavior |
 | --- | --- |
-| As soon as quota is available | Runs now, waits at the limits, and continues after each reset. Default for new goals and T3 goals. |
+| As soon as possible | Runs now, waits at the limits, and continues after each reset. Default for new goals and T3 goals. |
 | Weekly plan | Estimates when work must begin to spend the planned weekly quota before reset. |
-| Only during a campaign | Waits for a campaign that includes the goal. |
+| During a campaign | Waits for a campaign that includes the goal. |
 | Immediate campaign | Runs now until the account limits, its optional cap, or the weekly reset. |
 | Scheduled campaign | Runs within optional start/end dates. Blank start means now; blank end means no end date. |
 | Before planned reset | Uses a chosen deadline, for example before a manual reset credit expires. Applying the credit remains a separate opt-in rule. |

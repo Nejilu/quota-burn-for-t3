@@ -97,10 +97,10 @@ automation mode, including Observation.
 
 | Control | Effect |
 | --- | --- |
-| Start / Stop | Turn automatic pauses on or off for the account. Stop also resumes the conversations held at a limit. |
+| Pause at the limit | Turn automatic pauses on or off for the account. Off also resumes the conversations held at a limit. |
 | Pause | Hold a running conversation at its next step, whatever the quota. |
 | Resume | Continue now. If a limit is reached, ignore it until its reset. |
-| Disable auto-resume | Keep a conversation paused after the reset, until you resume it. |
+| Auto-resume | Uncheck it to keep a conversation paused after the reset, until you resume it. |
 
 An unknown quota never holds a conversation. A pause ends with its turn: if the answer
 finishes first, the pause is removed. The turns that Quotaburn starts are paused from
@@ -148,21 +148,25 @@ be treated that way, and could put these accounts at risk.
 Set `QUOTA_BURN_CODEX` in the same profile if `codex` is not on T3's path.
 
 **Your own conversations.** Choose the shared profile in T3. The account changes when
-the current one reaches one of its [limits](#limits). This does not need **Start** on
-the **Conversations** page, and works while automation is off. Conversations in the
+the current one reaches one of its [limits](#limits). This does not need **Pause at
+the limit** on the **Conversations** page, and works while automation is off. Conversations in the
 accounts' own profiles are unchanged.
 
 **Goals.** Choose the shared profile as the account of the goal. The scheduler applies
 each account's limits, weekly plan and campaigns, and records usage on the account
 in use. It stops the goal only when no account can continue.
 
-**When every account is at its limit**, the turn waits. Choose what it waits for on the
-**Conversations** page:
+**Switch** on the **Conversations** page moves the profile to another account now. Running
+conversations change before their next tool. Without one, the change happens at the first
+tool of the next answer. The limits then decide again.
+
+**When every account is at its limit**, the turn waits. Choose what it waits for with
+**At the limit**:
 
 | Choice | Effect |
 | --- | --- |
-| Wait for the account in use (default) | Continue on the same account after its reset, if this is at most one hour after the first reset. Each account then serves two 5-hour windows in a row: the end of one and the start of the next. |
-| Use the first account available | Continue on the account whose quota comes back first. |
+| 2 windows per account (default) | Continue on the same account after its reset, if this is at most one hour after the first reset. Each account then serves two 5-hour windows in a row: the end of one and the start of the next. |
+| First account available | Continue on the account whose quota comes back first. |
 
 While another account still has quota, the change is immediate. The only exception, with
 the default choice, is a reset of the account in use within five minutes.
@@ -185,7 +189,7 @@ these profiles enabled, and sign in or out there.
 
 ## Automatic decision loop
 
-A goal set to **As soon as quota is available** starts at once and only follows the
+A goal set to **As soon as possible** starts at once and only follows the
 account limits. The calculation below is for goals that follow the weekly plan.
 
 Quota windows come from the provider. Quotaburn does not start, reset or extend
@@ -260,6 +264,10 @@ follow T3. Quotaburn only watches it until you check **Keep going until it is do
 - If the provider stops it at a limit anyway, Quotaburn continues it after the reset in
   the same conversation.
 - If you stop it in T3, if it fails or if it finishes, Quotaburn does not restart it.
+
+T3 reports the state of a `/goal`. Only its `complete` state ends the goal, or its removal
+for Antigravity. A state that Quotaburn does not know is shown as stopped. Persistent
+effort is recognised by the effort level of the conversation.
 
 Removing it from the list keeps the conversation. It comes back with its next turn.
 

@@ -10,7 +10,7 @@ import {T3Adapter} from '../server/t3.mjs';
 import {sharedProfiles} from '../server/shared.mjs';
 import {Relay,parseAccounts} from '../hooks/relay.mjs';
 import {askRelay,runHook} from '../hooks/hook.mjs';
-import {atLimit,conversationChoices,goalProfiles,primaryInstance,profileAccounts,toggleProfile,conversations} from '../src/accounts.mjs';
+import {conversationChoices,goalProfiles,primaryInstance,profileAccounts,toggleProfile,conversations} from '../src/accounts.mjs';
 
 const later=h=>new Date(Date.now()+h*3600000).toISOString(),now=()=>new Date().toISOString();
 // Accounts A and B behind one profile named pool.
@@ -169,8 +169,6 @@ test('the interface lists every T3 conversation and explains what happens at a l
   const [group,...others]=conversationChoices(state);assert.equal(others.length,0);assert.deepEqual(group.items.map(t=>[t.title,t.taken]),[['Running',false],['Old',false],['Used',true]]);
   assert.equal(conversationChoices(state,{threadIds:['3']})[0].items[2].taken,false);
   assert.deepEqual(profileAccounts(state,['pool']).map(a=>[a.name,a.session,a.weekly,a.inUse]),[['A',60,90,false],['B',null,80,true]]);assert.equal(profileAccounts(state,['j'])[0].inUse,false);
-  assert.match(atLimit(state,['pool']),/other account.*account in use/);state.profiles.pool.stay=false;assert.match(atLimit(state,['pool']),/first account/);
-  assert.match(atLimit(state,['i']),/provider stops it/);assert.match(atLimit(state,['i'],true),/waits for the reset/);assert.match(atLimit(state,['j']),/waits for the reset/);
 });
 
 test('T3 accounts own the shared profile, which reports no quota and exposes no path',async()=>{
@@ -287,4 +285,47 @@ test('the hook changes account at once, and reports a refused change',async()=>{
   assert.equal(await run([{hold:true,account:'a'},{hold:true,until:null},{hold:false}],()=>({account:'b',error:'no'})),'resumed');
   assert.deepEqual(sent.map(s=>s.failed),[undefined,'a',undefined]);assert.equal(sleeps,2);
   assert.equal(await run([{hold:false}],()=>{throw Error();}),'allowed');
+});
+
+// The user picks the account of a shared profile.
+test('a chosen account is used at the next step, once, and the limits then decide again',async()=>{
+  const f=pair();try{
+    const ask=await mine(f),pool=()=>f.engine.snapshot().profiles.pool;assert.deepEqual(await ask('i'),{hold:false});
+    f.engine.setProfile('pool',{use:'b'});assert.deepEqual([pool().using,pool().next],['a','b']);
+    f.engine.setProfile('pool',{stay:false});assert.deepEqual([pool().stay,pool().next],[false,'b']);
+    assert.deepEqual(await ask('i'),{hold:true,until:null,account:'j'});assert.deepEqual(await ask('j'),{hold:false});
+    assert.deepEqual([pool().using,pool().next,pool().stay],['b',null,false]);assert.match(f.store.events()[0].message,/Account changed to B: Mine/);
+    f.b.session.usedPercent=98;assert.equal((await ask('j')).account,'i');assert.deepEqual(await ask('i'),{hold:false});
+    // Without a running conversation, the choice waits and can be cancelled.
+    f.b.session.usedPercent=0;f.engine.setProfile('pool',{use:'b'});f.engine.setProfile('pool',{use:null});assert.equal(pool().next,null);assert.deepEqual(await ask('i'),{hold:false});
+  }finally{f.close();}
+});
+test('every running conversation follows the chosen account, and a held one leaves at once',async()=>{
+  const f=pair();try{
+    const ask=await mine(f);await f.t3.dispatch({type:'thread.create',threadId:'two',projectId:'repo',modelSelection:{instanceId:'pool'}});
+    f.t3.shell.threads.push({id:'two',title:'Two',projectId:'repo',modelSelection:{instanceId:'pool'},session:{status:'running'}});
+    const two=account=>f.engine.gate.decide({provider:'codex',session:'session-two',id:'h2',account});
+    f.engine.setProfile('pool',{use:'b'});assert.equal((await ask('i')).account,'j');assert.deepEqual(await ask('j'),{hold:false});
+    assert.equal(f.engine.snapshot().profiles.pool.next,'b');assert.equal((await two('i')).account,'j');assert.deepEqual(await two('j'),{hold:false});
+    assert.equal(f.engine.snapshot().profiles.pool.next,null);
+    f.t3.shell.threads.pop();f.b.session.usedPercent=98;f.b.session.resetsAt=later(.05);assert.deepEqual(await ask('j'),{hold:true,until:f.b.session.resetsAt});
+    f.engine.setProfile('pool',{use:'a'});assert.equal((await ask('j')).account,'i');
+  }finally{f.close();}
+});
+test('an account at its limit, paused or signed out cannot be chosen; a later limit drops the choice',async()=>{
+  const f=pair();try{
+    const ask=await mine(f);assert.throws(()=>f.engine.setProfile('pool',{use:'x'}),/Unknown/);assert.throws(()=>f.engine.setProfile('pool',{}),/Unknown/);
+    f.b.session.usedPercent=98;assert.throws(()=>f.engine.setProfile('pool',{use:'b'}),/limit/);f.b.session.usedPercent=0;
+    f.b.authStatus='unauthenticated';assert.throws(()=>f.engine.setProfile('pool',{use:'b'}),/Sign in/);f.b.authStatus='authenticated';
+    f.engine.setPolicy('b',{paused:true});assert.throws(()=>f.engine.setProfile('pool',{use:'b'}),/paused/);f.engine.setPolicy('b',{paused:false});
+    f.engine.setProfile('pool',{use:'b'});f.b.weekly.usedPercent=100;assert.deepEqual(await ask('i'),{hold:false});assert.equal(f.engine.snapshot().profiles.pool.next,null);
+    assert.equal(f.store.events().filter(e=>e.level==='error').length,1);
+  }finally{f.close();}
+});
+test('a goal follows the chosen account in the same turn',async()=>{
+  const f=await started();try{
+    f.engine.setProfile('pool',{use:'b'});await f.engine.pollRuns();assert.equal(f.engine.runs()[0].accountId,'b');
+    assert.equal((await f.ask('i')).account,'j');assert.deepEqual(await f.ask('j'),{hold:false});await f.engine.pollRuns();
+    assert.equal(f.engine.runs()[0].accountId,'b');assert.equal(f.engine.snapshot().profiles.pool.next,null);assert.equal(f.stops(),0);assert.equal(f.sent(),1);
+  }finally{f.close();}
 });

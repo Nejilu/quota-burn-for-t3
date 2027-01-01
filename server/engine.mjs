@@ -8,6 +8,7 @@ import { defaultPolicy,mergeLimits,projectSchema,campaignSchema,policySchema } f
 import { plan,planNow,weeklyKeep,quotaWindowsValid,selectCampaign,isBusy,userIntervened,progressResult,campaignEnd,campaignStarted,activeStatuses } from './planner.mjs';
 import { weekPlan } from './week.mjs';
 import { Gate } from './gate.mjs';
+import { otherAccounts,sharedAccounts } from './shared.mjs';
 import { withCodex,creditsView } from './codex.mjs';
 import { withClaude } from './claude.mjs';
 import { providerOf,driverOf,extraQuotaBlock,readingMaxAge,afterReset } from './providers.mjs';
@@ -34,8 +35,21 @@ export class Engine {
   serial(fn){const next=this.chain.then(fn);this.chain=next.catch(()=>{});return next;}
   accounts(){return (this.t3.accounts.length?this.t3.accounts:this.store.list('accounts')).map(a=>afterReset(this.gate.latest(a)));}
   // `stay`: two sessions in a row on each account of a shared profile.
+  // `use`: the account the user asked for, until the running conversations are on it.
   profile(id){return {stay:true,...this.store.get('profiles',id),id};}
-  setProfile(id,{stay}){if(typeof stay!=='boolean'||!this.accounts().some(a=>a.instances.some(i=>i.id===id&&i.shared)))throw new Error('Unknown shared profile.');return this.store.put('profiles',{id,stay});}
+  setProfile(id,{stay,use}){
+    const members=sharedAccounts(this.accounts(),id),{use:asked,moved,...profile}={...this.store.get('profiles',id),id};
+    if(!members.length||stay!==undefined&&typeof stay!=='boolean'||stay===undefined&&use===undefined)throw new Error('Unknown shared profile.');
+    if(stay!==undefined)Object.assign(profile,{stay,...(asked?{use:asked,moved}:{})});
+    else if(use!==null){
+      const member=members.find(m=>m.account.id===use);if(!member)throw new Error('Unknown account.');
+      const run=this.runs().find(r=>r.instanceId===id&&r.accountId!==use&&activeStatuses.includes(r.status)),other=run&&otherAccounts(this,run).find(m=>m.source===member.source);
+      const block=this.gate.unusable(member)||(run&&!other?.ready?other?.decision.reason||'This account is not available.':null);
+      if(block)throw new Error(block);
+      profile.use=member.source;
+    }
+    return this.store.put('profiles',profile);
+  }
   activeGoal(){return this.store.list('projects').find(p=>p.state==='ready')||null;}
   policy(id){const account=this.accounts().find(a=>a.id===id);return {...defaultPolicy(),windowWeeklyPoints:providerOf(account)?.windowWeeklyPoints||16,...this.store.get('policies',id),id};}
   runs(){return this.store.list('runs').sort((a,b)=>b.startedAt.localeCompare(a.startedAt));}
@@ -65,7 +79,7 @@ export class Engine {
     }
     return {...(now?planNow(a,policy):plan(a,policy,campaign)),now,campaignId:campaign?.id||null,campaignName:campaign?.name||null};
   }
-  snapshot(){const accounts=(this.t3.accounts.length?this.t3.publicAccounts():this.store.list('accounts')).map(a=>afterReset(this.gate.latest(a))),holds=this.gate.list(),shell=this.t3.shell,goals=this.store.list('projects');return {version:VERSION,settings:this.store.settings(),connection:{connected:this.connected,error:this.error,lastRefresh:this.lastRefresh?new Date(this.lastRefresh).toISOString():null,origin:this.t3.publicOrigin||this.t3.origin,remote:!!this.t3.remote,serverVersion:this.t3.descriptor?.serverVersion,protocol:this.t3.compatibility?.protocol,nativeGoals:this.t3.compatibility?.nativeGoals||false},accounts:accounts.map(a=>({...a,policy:this.policy(a.id),week:quotaWindowsValid(a)?weekPlan(a,this.policy(a.id)):null,history:this.store.history(a.id),credits:this.store.get('credits',a.id),decision:this.decisions.find(d=>d.accountId===a.id)||this.decisionFor(a)})),projects:goals.map(p=>({...englishRecord(p),kind:persistentEffort(p.options)?'persistent':'goal',live:liveState(this,p,holds),waiting:this.waiting(p),threadIds:goalThreads(p),runState:this.runs().find(r=>r.projectId===p.id&&activeStatuses.includes(r.status))?.status,nativeGoal:this.runs().find(r=>r.projectId===p.id&&r.wireProtocol===2)?.goal||null})),campaigns:this.store.list('campaigns').sort((a,b)=>b.priority-a.priority).map(englishRecord),runs:this.runs().slice(0,100).map(englishRecord),resets:this.store.list('resets').slice(-50).reverse().map(englishRecord),events:this.store.events().map(englishRecord),holds,profiles:Object.fromEntries([...new Set(accounts.flatMap(a=>a.instances).filter(i=>i.shared).map(i=>i.id))].map(id=>[id,{stay:this.profile(id).stay,using:accounts.find(a=>a.instances.some(i=>i.id===this.store.get('using',id)?.source))?.id||null}])),pauses:this.store.list('pauses'),hooks:this.gate.answered,t3Projects:(shell?.projects||[]).map(p=>({id:p.id,title:p.title,workspaceRoot:p.workspaceRoot})),t3Threads:(shell?.threads||[]).filter(listable).map(t=>({id:t.id,title:t.title,projectId:t.projectId,instanceId:t.modelSelection?.instanceId,model:t.modelSelection?.model,options:t.modelSelection?.options||[],runtimeMode:t.runtimeMode,updatedAt:t.updatedAt,busy:isBusy(t),goal:ownerOf(goals,t.id)?.name||null})),now:nowISO()};}
+  snapshot(){const accounts=(this.t3.accounts.length?this.t3.publicAccounts():this.store.list('accounts')).map(a=>afterReset(this.gate.latest(a))),holds=this.gate.list(),shell=this.t3.shell,goals=this.store.list('projects');return {version:VERSION,settings:this.store.settings(),connection:{connected:this.connected,error:this.error,lastRefresh:this.lastRefresh?new Date(this.lastRefresh).toISOString():null,origin:this.t3.publicOrigin||this.t3.origin,remote:!!this.t3.remote,serverVersion:this.t3.descriptor?.serverVersion,protocol:this.t3.compatibility?.protocol,nativeGoals:this.t3.compatibility?.nativeGoals||false},accounts:accounts.map(a=>({...a,policy:this.policy(a.id),week:quotaWindowsValid(a)?weekPlan(a,this.policy(a.id)):null,history:this.store.history(a.id),credits:this.store.get('credits',a.id),decision:this.decisions.find(d=>d.accountId===a.id)||this.decisionFor(a)})),projects:goals.map(p=>({...englishRecord(p),kind:persistentEffort(p.options)?'persistent':'goal',live:liveState(this,p,holds),waiting:this.waiting(p),threadIds:goalThreads(p),runState:this.runs().find(r=>r.projectId===p.id&&activeStatuses.includes(r.status))?.status,nativeGoal:this.runs().find(r=>r.projectId===p.id&&r.wireProtocol===2)?.goal||null})),campaigns:this.store.list('campaigns').sort((a,b)=>b.priority-a.priority).map(englishRecord),runs:this.runs().slice(0,100).map(englishRecord),resets:this.store.list('resets').slice(-50).reverse().map(englishRecord),events:this.store.events().map(englishRecord),holds,profiles:Object.fromEntries([...new Set(accounts.flatMap(a=>a.instances).filter(i=>i.shared).map(i=>i.id))].map(id=>[id,{stay:this.profile(id).stay,next:accounts.find(a=>a.instances.some(i=>i.id===this.profile(id).use))?.id||null,using:accounts.find(a=>a.instances.some(i=>i.id===this.store.get('using',id)?.source))?.id||null}])),pauses:this.store.list('pauses'),hooks:this.gate.answered,t3Projects:(shell?.projects||[]).map(p=>({id:p.id,title:p.title,workspaceRoot:p.workspaceRoot})),t3Threads:(shell?.threads||[]).filter(listable).map(t=>({id:t.id,title:t.title,projectId:t.projectId,instanceId:t.modelSelection?.instanceId,model:t.modelSelection?.model,options:t.modelSelection?.options||[],runtimeMode:t.runtimeMode,updatedAt:t.updatedAt,busy:isBusy(t),goal:ownerOf(goals,t.id)?.name||null})),now:nowISO()};}
   // Why the active goal is not running.
   waiting(goal){
     if(goal.state!=='ready'||this.runs().some(r=>r.projectId===goal.id&&activeStatuses.includes(r.status)))return null;

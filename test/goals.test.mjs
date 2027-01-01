@@ -154,3 +154,12 @@ test('separate limits become one pair per account, without spending more on goal
   assert.equal(mergeLimits({id:'a',...defaultPolicy()}),null);
   const f=fixture();try{f.store.put('policies',old);const e=new Engine(f.store,f.t3);assert.equal(e.policy('a').weeklyReserve,1);assert.equal('holdSession' in f.store.get('policies','a'),false);}finally{f.close();}
 });
+test('only T3 can say that a native goal is complete',async()=>{
+  const high={instanceId:'i',model:'m',options:[{id:'reasoningEffort',value:'high'}]},goal={objective:'Ship it',status:'active'};
+  for(const [driver,left,state,reason] of [['codex',{...goal,status:'complete'},'completed','Completed in T3.'],['codex',null,'paused','Goal removed in T3.'],['codex',{...goal,status:'archived_later'},'paused','Stopped in T3.'],['antigravity',null,'completed','Completed in T3.']]){
+    const f=empty();try{
+      f.a.instances[0].driver=driver;const c=conversation(f,'mine',{modelSelection:high,goal});await f.engine.tick();
+      c.end('completed',{goal:left});await f.engine.tick();assert.deepEqual([f.goals()[0].state,f.goals()[0].reason],[state,reason]);
+    }finally{f.close();}
+  }
+});

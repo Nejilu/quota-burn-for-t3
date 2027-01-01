@@ -62,6 +62,26 @@ export class Gate {
     for(const id of new Set(this.engine.accounts().flatMap(a=>a.instances).filter(i=>i.shared?.includes(source)).map(i=>i.id)))
       if(store.get('using',id)?.source!==source)store.put('using',{id,source,since:new Date().toISOString()});
   }
+  // Why the user cannot move a shared profile to this account now.
+  unusable({source,account},now=Date.now()){
+    const policy=this.engine.policy(account.id);
+    return account.authStatus!=='authenticated'?'Sign in to this account in T3 first.':policy.paused?'This account is paused.':this.failed(source,now)?'Could not change account. Try again in a few minutes.'
+      :!recent(account,now)?'The quota of this account is unknown.':conversationLimit(account,policy,now)?.reason||null;
+  }
+  // The account the user chose for a shared profile. Each running conversation goes
+  // there once; the limits then decide again.
+  wish(instanceId,threadId,source){
+    const {store,t3}=this.engine,{use,moved=[],...profile}=store.get('profiles',instanceId)||{};
+    if(!use||source!==use)return use&&!moved.includes(threadId)?use:null;
+    const done=[...new Set([...moved,threadId])],left=(t3.shell?.threads||[]).some(t=>isBusy(t)&&t.modelSelection?.instanceId===instanceId&&!done.includes(t.id));
+    if(!left)store.put('profiles',profile);else if(done.length>moved.length)store.put('profiles',{...profile,use,moved:done});
+    return null;
+  }
+  dropWish(instanceId,source){
+    const {use,moved,...profile}=this.engine.store.get('profiles',instanceId)||{};if(use!==source)return;
+    // A failed change is already in the log.
+    this.engine.store.put('profiles',profile);if(!this.failed(source))this.engine.store.log('account',`${this.name(source)} is no longer available: account not changed.`,{},'error');
+  }
   failed(source,now=Date.now()){return (this.refused.get(source)||0)>now;}
   live(now=Date.now()){for(const [id,w] of this.waiters)if(now-w.lastSeen>WAITER_TTL_MS)this.waiters.delete(id);return [...this.waiters.values()];}
   holding(runId){return this.live().some(w=>w.runId===runId);}
@@ -188,11 +208,18 @@ export class Gate {
   async shared(ids,source,previous,now){
     const engine=this.engine,accounts=engine.accounts(),limit=a=>conversationLimit(a,engine.policy(a.id),now,heldLimit(previous,a));
     const current=accounts.find(a=>a.instances.some(i=>i.id===source)),reached=current&&limit(current);
-    if(!current||!reached&&!engine.store.list('pauses').length)return null;
-    const thread=await this.thread(ids,current.instances.filter(i=>i.shared).map(i=>i.id),now);
+    const profiles=current?.instances.filter(i=>i.shared).map(i=>i.id);
+    if(!current||!reached&&!engine.store.list('pauses').length&&!profiles.some(id=>engine.profile(id).use))return null;
+    const thread=await this.thread(ids,profiles,now);
     if(!thread)return null;
     const target={...thread,accountId:current.id},paused=this.paused(target,reached);
     if(paused)return paused;
+    const wish=this.wish(thread.instanceId,thread.threadId,source);
+    if(wish){
+      const member=sharedAccounts(accounts,thread.instanceId).find(m=>m.source===wish);
+      if(member&&!this.unusable(member,now))return {...target,reason:'Changing account.',until:null,use:wish};
+      this.dropWish(thread.instanceId,wish);
+    }
     if(!reached||(this.skipped.get(thread.threadId)||0)>now)return null;
     const others=sharedAccounts(accounts,thread.instanceId).filter(m=>m.account!==current&&m.account.authStatus==='authenticated'&&!this.failed(m.source,now))
       .map(m=>({...m,policy:engine.policy(m.account.id),limit:limit(m.account)})).filter(m=>!m.policy.paused&&recent(m.account,now));
