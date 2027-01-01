@@ -13,7 +13,7 @@ export const sharedInstance=(accounts,id)=>accounts.flatMap(a=>a.instances||[]).
 export function sharedAccounts(accounts,id) {
   return (sharedInstance(accounts,id)?.shared||[]).map(source=>({source,account:accounts.find(a=>a.instances.some(i=>i.id===source))})).filter(m=>m.account);
 }
-// The new account may have to read the whole conversation again, without its cache.
+// The cache belongs to an account: the new one reads the whole conversation again.
 // Do not do it for a nearly empty session: a long one can cost 7% of a Plus session.
 export const SWITCH_ROOM=10;
 // After a wait, continue on the same account when its own reset is close. Each account

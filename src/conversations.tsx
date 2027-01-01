@@ -14,7 +14,7 @@ function SharedProfile({state,profile,busy,send,onLimits}:any){
     <ul className="rule-list">{accounts.map((a:any)=><li key={a.account.id}><span>{a.name} is left at {limitsText(a.account.policy)}.</span><button type="button" className="text-button" onClick={()=>onLimits(a.account)}>Change</button></li>)}</ul>
     <fieldset className="choice"><legend>When every account is at its limit</legend>
       <label><input type="radio" name={`stay-${profile.key}`} checked={stay} disabled={busy} onChange={()=>choose(true)}/><span><b>Wait for the account in use</b><small>Two 5-hour windows in a row on each account, so half as many changes. Used when its reset is at most an hour after the first one.</small></span></label>
-      <label><input type="radio" name={`stay-${profile.key}`} checked={!stay} disabled={busy} onChange={()=>choose(false)}/><span><b>Use the first account available</b><small>Never waits longer, but changes account more often. A change can lose the Codex cache.</small></span></label></fieldset></>;
+      <label><input type="radio" name={`stay-${profile.key}`} checked={!stay} disabled={busy} onChange={()=>choose(false)}/><span><b>Use the first account available</b><small>Never waits longer, but changes account more often. After each change, Codex reads the whole conversation again.</small></span></label></fieldset></>;
 }
 
 // Quotas and running conversations of one account or shared profile.

@@ -91,7 +91,7 @@ export class Engine {
     this.decisions=this.accounts().map(a=>this.decisionFor(a));
     if(this.runs().some(r=>activeStatuses.includes(r.status)))return;
     const shell=await this.t3.readShell(),goal=this.activeGoal(),now=goal?.when==='now';
-    // A shared profile keeps its account when this one can run: a change can lose the cache.
+    // A shared profile keeps its account when this one can run: a change loses the cache.
     const kept=d=>now&&goal.instanceIds.some(id=>this.profile(id).stay&&this.store.get('using',id)&&this.accounts().find(a=>a.id===d.accountId)?.instances.some(i=>i.id===this.store.get('using',id).source));
     for(const decision of this.decisions.filter(d=>d.shouldRun).sort((a,b)=>kept(b)-kept(a)||(this.store.get('campaigns',b.campaignId)?.priority||0)-(this.store.get('campaigns',a.campaignId)?.priority||0)||Date.parse(a.deadline)-Date.parse(b.deadline))){
       const account=this.t3.accounts.find(a=>a.id===decision.accountId);const ids=account.instances.map(i=>i.id);

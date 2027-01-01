@@ -53,7 +53,7 @@ reached by raising the thresholds, not by spending the quota.
 | Conversation started by the user, two account changes | One turn and one message; every command ran once and the answer was complete. |
 | Managed single turn, two account changes | Same result; usage moved to the account in use. |
 | Both accounts at their limit, then one available | Held for 29 seconds without any model request, then the same turn continued on that account. |
-| Prompt cache after a change | 96 to 99% of about 15,000 tokens still came from the cache. Later changes in long conversations kept between 4 and 100%. |
+| Prompt cache after a change | Not kept. These short conversations showed 96 to 99%, but almost all of it was the common instructions. In 28 changes made by hand in long conversations, within 30 minutes, the median was 14%. |
 | Time to change account | About one second. |
 
 ## Not validated end to end

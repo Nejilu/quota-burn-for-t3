@@ -170,8 +170,9 @@ the default choice, is a reset of the account in use within five minutes.
 **What to expect**
 
 - All conversations open in this profile change account together.
-- A change can lose the prompt cache: the new account then reads the whole conversation
-  again. Some of our changes kept it, others did not.
+- The prompt cache belongs to an account. After a change, Codex reads the whole
+  conversation again, except its common instructions. With GPT-6.3 Astra on ChatGPT Plus,
+  this took 5 to 8% of a 5-hour quota for 110,000 to 170,000 tokens.
 - An account with less than 10% of its 5-hour quota to spend is not used.
 - Codex reports its quota after each request, and the relay passes it on. A single long
   request can still go past a limit.

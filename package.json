@@ -1,6 +1,6 @@
 {
   "name": "quotaburn",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "description": "Quota-aware goals and conversation holds for T3 Code",
   "type": "module",
