@@ -29,7 +29,7 @@ export function extraQuotaBlock(account, policy, now = Date.now()) {
       return { code: 'stale', reason: `${window.label}: a fresh quota reading is required.` };
     const reserve = window.kind === 'session' ? policy.sessionReserve : policy.weeklyReserve;
     if (100 - window.usedPercent <= reserve)
-      return { code: 'reserve', kind: window.kind, reason: `${window.label}: reserve reached.` };
+      return { code: 'reserve', kind: window.kind, reason: `${window.label}: limit reached.` };
   }
   return null;
 }

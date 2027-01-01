@@ -23,7 +23,7 @@ for(const driver of ['codex','claudeAgent','antigravity'])test(`${driver}: the s
   const f=fixture(driver);try{
     await f.launch();await f.engine.pollRuns();
     assert.deepEqual(await ask(f,driver),{hold:false});
-    f.a.session.usedPercent=96;await f.engine.pollRuns();
+    f.a.session.usedPercent=98;await f.engine.pollRuns();
     assert.equal(f.engine.runs()[0].status,'running');
     assert.deepEqual(await ask(f,driver),{hold:true,until:f.a.session.resetsAt});
     await f.engine.pollRuns();assert.equal(f.engine.runs()[0].status,'held');assert.equal(f.engine.snapshot().holds[0].managed,true);
@@ -36,12 +36,12 @@ for(const driver of ['codex','claudeAgent','antigravity'])test(`${driver}: the s
 });
 
 test('without an active hook the session limit still uses Stop',async()=>{
-  const f=fixture();try{await f.launch();f.a.session.usedPercent=96;await f.engine.pollRuns();assert.equal(interrupts(f),1);}finally{f.close();}
+  const f=fixture();try{await f.launch();f.a.session.usedPercent=98;await f.engine.pollRuns();assert.equal(interrupts(f),1);}finally{f.close();}
 });
 
 test('a hook that stops answering falls back to Stop after a grace period, later while a tool runs',async()=>{
   const f=fixture();try{
-    await f.launch();await f.engine.pollRuns();await ask(f,'codex');f.a.session.usedPercent=96;await f.engine.pollRuns();
+    await f.launch();await f.engine.pollRuns();await ask(f,'codex');f.a.session.usedPercent=98;await f.engine.pollRuns();
     const age=ms=>{const r=f.engine.runs()[0];f.store.put('runs',{...r,hold:{...r.hold,since:new Date(Date.now()-ms).toISOString()}});};
     f.detail.turnItems.push({id:'tool',runId:f.detail.runs[0].id,type:'command_execution',status:'running'});
     age(HOLD_GRACE_MS+1000);await f.engine.pollRuns();assert.equal(interrupts(f),0);
@@ -52,13 +52,13 @@ test('a hook that stops answering falls back to Stop after a grace period, later
 });
 
 test('the weekly reserve, a pause and a human message end the hold instead of prolonging it',async()=>{
-  for(const act of [f=>{f.a.weekly.usedPercent=95;},f=>f.engine.projectAction('p','pause')]){const f=fixture();try{
-    await f.launch();await f.engine.pollRuns();await ask(f,'codex');f.a.session.usedPercent=96;await f.engine.pollRuns();await ask(f,'codex');await f.engine.pollRuns();
+  for(const act of [f=>{f.a.weekly.usedPercent=99;},f=>f.engine.projectAction('p','pause')]){const f=fixture();try{
+    await f.launch();await f.engine.pollRuns();await ask(f,'codex');f.a.session.usedPercent=98;await f.engine.pollRuns();await ask(f,'codex');await f.engine.pollRuns();
     await act(f);await f.engine.pollRuns();assert.equal(interrupts(f),1);await f.engine.pollRuns();
     assert.equal(f.engine.runs()[0].status,'interrupted');assert.equal((await ask(f,'codex')).hold,false);
   }finally{f.close();}}
   const f=fixture();try{
-    await f.launch();await f.engine.pollRuns();await ask(f,'codex');f.a.session.usedPercent=96;await f.engine.pollRuns();await ask(f,'codex');
+    await f.launch();await f.engine.pollRuns();await ask(f,'codex');f.a.session.usedPercent=98;await f.engine.pollRuns();await ask(f,'codex');
     f.detail.messages.push({id:'human',role:'user',createdBy:'user',createdAt:new Date(Date.now()+10).toISOString()});await f.engine.pollRuns();
     assert.equal(f.engine.runs()[0].status,'handed-off');assert.equal((await ask(f,'codex')).hold,false);assert.equal(interrupts(f),0);
   }finally{f.close();}
@@ -66,7 +66,7 @@ test('the weekly reserve, a pause and a human message end the hold instead of pr
 
 test('time on hold does not count toward the duration limit',async()=>{
   const f=fixture();try{
-    await f.launch();await f.engine.pollRuns();await ask(f,'codex');f.a.session.usedPercent=96;await f.engine.pollRuns();await ask(f,'codex');await f.engine.pollRuns();
+    await f.launch();await f.engine.pollRuns();await ask(f,'codex');f.a.session.usedPercent=98;await f.engine.pollRuns();await ask(f,'codex');await f.engine.pollRuns();
     f.detail.providerTurns[0].startedAt=new Date(Date.now()-3*3600000).toISOString();
     f.store.put('runs',{...f.engine.runs()[0],heldSince:new Date(Date.now()-2.9*3600000).toISOString()});
     await f.engine.pollRuns();assert.equal(interrupts(f),0);
@@ -84,18 +84,18 @@ test('stale quotas hold the turn until a fresh reading',async()=>{
 
 test('a session that ended releases the turn while the provider repeats its old reading',async()=>{
   const f=fixture('claudeAgent'),reset=ms=>{f.a.session.resetsAt=new Date(Date.now()-ms).toISOString();f.a.checkedAt=new Date().toISOString();};try{
-    await f.launch();await f.engine.pollRuns();await ask(f,'claudeAgent');f.a.session.usedPercent=96;await f.engine.pollRuns();
+    await f.launch();await f.engine.pollRuns();await ask(f,'claudeAgent');f.a.session.usedPercent=98;await f.engine.pollRuns();
     assert.equal((await ask(f,'claudeAgent')).hold,true);
     reset(30000);await f.engine.pollRuns();assert.equal((await ask(f,'claudeAgent')).hold,true);
     reset(3700000);await f.engine.pollRuns();assert.equal((await ask(f,'claudeAgent')).hold,true);
     reset(90000);await f.engine.pollRuns();assert.equal((await ask(f,'claudeAgent')).hold,false);
     await f.engine.pollRuns();assert.equal(f.engine.runs()[0].status,'running');assert.equal(f.engine.snapshot().accounts[0].session.usedPercent,0);
-    assert.equal(interrupts(f),0);assert.equal(messages(f).length,1);assert.equal(f.a.session.usedPercent,96);
+    assert.equal(interrupts(f),0);assert.equal(messages(f).length,1);assert.equal(f.a.session.usedPercent,98);
   }finally{f.close();}
 });
 
 test('a goal can start after a session reset, but never on an ended week',()=>{
-  const now=Date.now(),at=ms=>new Date(now+ms).toISOString(),campaign={id:'c',mode:'immediate',enabled:true,status:'ready',accountIds:['a'],weeklyReserve:0,sessionReserve:0};
+  const now=Date.now(),at=ms=>new Date(now+ms).toISOString(),campaign={id:'c',mode:'immediate',enabled:true,status:'ready',accountIds:['a']};
   const a={id:'a',driver:'claudeAgent',authStatus:'authenticated',checkedAt:at(0),session:{usedPercent:100,resetsAt:at(-90000),windowDurationMins:300},weekly:{usedPercent:5,resetsAt:at(86400000)}};
   assert.equal(plan(a,defaultPolicy(),campaign,now).code,'stale');assert.equal(plan(afterReset(a,now),defaultPolicy(),campaign,now).shouldRun,true);
   assert.equal(plan(afterReset({...a,weekly:{usedPercent:5,resetsAt:at(-90000)}},now),defaultPolicy(),campaign,now).code,'stale');
@@ -195,7 +195,7 @@ test('quota pings, terminals and idle conversations are never held',async()=>{
 });
 
 test('personal holds need a known limit and end after an unread reset',()=>{
-  const now=Date.now(),at=ms=>new Date(now+ms).toISOString(),policy={holdSession:3,holdWeekly:1};
+  const now=Date.now(),at=ms=>new Date(now+ms).toISOString(),policy={sessionReserve:3,weeklyReserve:1};
   const a=(session,weekly=50,extra={})=>({checkedAt:at(0),session:{usedPercent:session,resetsAt:at(3600000)},weekly:{usedPercent:weekly,resetsAt:at(86400000)},...extra});
   assert.equal(conversationLimit(a(96),policy,now),null);assert.equal(conversationLimit(a(97),policy,now).until,at(3600000));
   assert.equal(conversationLimit(a(97,99),policy,now).kind,'weekly');
@@ -209,7 +209,7 @@ test('personal holds need a known limit and end after an unread reset',()=>{
 });
 
 test('unopened windows and weekly-only plans can start work',()=>{
-  const now=Date.now(),iso=ms=>new Date(ms).toISOString(),campaign={id:'c',mode:'immediate',enabled:true,status:'ready',accountIds:['a'],weeklyReserve:0,sessionReserve:0};
+  const now=Date.now(),iso=ms=>new Date(ms).toISOString(),campaign={id:'c',mode:'immediate',enabled:true,status:'ready',accountIds:['a']};
   const a={id:'a',driver:'antigravity',authStatus:'authenticated',checkedAt:iso(now),session:{usedPercent:0},weekly:{usedPercent:40,resetsAt:iso(now+86400000)}};
   const first=plan(a,defaultPolicy(),campaign,now);assert.equal(first.code,'run');assert.ok(first.capacity>0);
   assert.equal(plan({...a,session:{usedPercent:5}},defaultPolicy(),campaign,now).code,'stale');

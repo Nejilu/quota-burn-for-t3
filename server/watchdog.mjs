@@ -49,12 +49,13 @@ async function main(){
   try{while(!stopped){
     const now=Date.now();store.put('watchdog',{id:'global',pid:process.pid,checkedAt:new Date(now).toISOString()});
     let health=null;try{health=await fetch(`${process.env.QP_WATCHDOG_ORIGIN||`http://127.0.0.1:${process.env.QP_PORT||4317}`}/healthz`,{signal:AbortSignal.timeout(3000)}).then(r=>r.json());if(health.service!=='quota-burn'||health.dataKey!==dataKey(DATA))health=null;}catch{}
+    if(health)missingSince=0;else missingSince ||= now;
     const runs=store.list('runs');
-    if(guardNeeded(health,runs,now)){
+    // A restart takes a few seconds. Allow it the same delay as a silent scheduler.
+    if((health||now-missingSince>45000)&&guardNeeded(health,runs,now)){
       try{await t3.connect(false);await enforceGuard(store,t3);}
       catch{const record=store.get('watchdog','global');store.put('watchdog',{...record,error:'Stop pending: T3 is unreachable or ownership changed.'});}
     }
-    if(health)missingSince=0;else missingSince ||= now;
     if(process.env.QP_WATCHDOG_MODE!=='external'&&missingSince&&now-missingSince>60000&&!runs.some(r=>r.wireProtocol===2&&active.has(r.status)))break;
     await new Promise(r=>setTimeout(r,5000));
   }}finally{

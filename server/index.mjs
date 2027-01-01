@@ -54,7 +54,7 @@ const server=createServer(async(req,res)=>{
         if(path==='/api/projects'&&req.method==='POST')return engine.saveProject(data);
         let m=path.match(/^\/api\/projects\/([^/]+)(?:\/(pause|resume|run|stop))?$/);
         if(m){const id=m[1],action=m[2];if(req.method==='PUT'&&!action)return engine.saveProject(data,id);
-          if(req.method==='DELETE'&&!action){if(engine.runs().some(r=>r.projectId===id&&activeStatuses.includes(r.status)))throw new Error('Stop the current turn before deleting this goal.');store.remove('projects',id);return{ok:true};}
+          if(req.method==='DELETE'&&!action){engine.deleteProject(id);return{ok:true};}
           if(req.method==='POST'&&['pause','resume'].includes(action)){await engine.projectAction(id,action);return{ok:true};}
           if(req.method==='POST'&&action==='stop'){await engine.projectAction(id,'pause');for(const r of engine.runs().filter(r=>r.projectId===id&&['running','held','waiting-approval','waiting-input'].includes(r.status))){const th=await t3.readThread(r.threadId);const ownLast=th.messages.filter(m=>m.role==='user').at(-1)?.id===r.messageId;if(isBusy(th)&&ownLast){await t3.interrupt(r.threadId,r.turnId);store.put('runs',{...r,status:'interrupting',stopReason:'Project stop requested.'});}}return{ok:true};}
           if(req.method==='POST'&&action==='run'){
@@ -66,6 +66,7 @@ const server=createServer(async(req,res)=>{
         if(m){const id=m[1];if(req.method==='PUT'&&!m[2])return engine.saveCampaign(data,id);if(req.method==='DELETE'&&!m[2]){engine.assertCampaignIdle(id);store.remove('campaigns',id);return{ok:true};}if(req.method==='POST'&&m[2]){const c=store.get('campaigns',id);if(!c)throw new Error('Campaign not found.');if(c.status==='completed'&&m[2]==='resume')throw new Error('Duplicate the completed campaign to start again with a new budget.');store.put('campaigns',{...c,status:m[2]==='pause'?'paused':'ready',enabled:m[2]==='resume'});return{ok:true};}}
         m=path.match(/^\/api\/accounts\/([^/]+)\/(policy|credits|reset)$/);
         if(m){if(m[2]==='policy'&&req.method==='PUT')return engine.setPolicy(m[1],data);if(m[2]==='credits'&&req.method==='POST')return engine.readCredits(m[1]);if(m[2]==='reset'&&req.method==='POST'){if(typeof data.creditId!=='string')throw new Error('Credit required.');return engine.consumeCredit(m[1],data.creditId,{intentId:data.intentId||null});}}
+        m=path.match(/^\/api\/profiles\/([^/]+)$/);if(m&&req.method==='PUT')return engine.setProfile(decodeURIComponent(m[1]),data);
         m=path.match(/^\/api\/holds\/([^/]+)\/(pause|release|auto-resume)$/);if(m&&req.method==='POST'){const id=decodeURIComponent(m[1]);if(m[2]==='pause'){await t3.readShell();engine.gate.pause(id);}else if(m[2]==='release')engine.gate.release(id);else{if(typeof data.enabled!=='boolean')throw new Error('Choose on or off.');engine.gate.autoResume(id,data.enabled);}return{ok:true};}
         m=path.match(/^\/api\/runs\/([^/]+)\/resolve$/);if(m&&req.method==='POST'){await engine.resolveRun(m[1]);return{ok:true};}
         if(path==='/api/t3-projects'&&req.method==='POST'){

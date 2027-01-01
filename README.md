@@ -1,8 +1,9 @@
 # Quotaburn for T3
 
 A companion to [T3 Code](https://github.com/pingdotgg/t3code) that schedules
-goals around subscription quota resets. Save goals, select one, and let the
-scheduler decide when to run it. Campaigns can override the automatic schedule.
+goals around subscription quota resets. It lists the goals already running in T3,
+continues the one you choose after each reset, and pauses your conversations at a
+limit that you set once per account.
 
 The interface is in English, with dark and light themes. The application uses
 React, Node.js and SQLite. Native Windows/Linux launchers and a Linux Docker
@@ -95,11 +96,19 @@ one entry; new goals use its main profile rather than an integration-specific on
    and signing in to a provider are separate operations.
 3. In T3, turn off automatic usage-limit recovery (`autoResumeLimitedThreads`).
    Quotaburn needs to control when managed work resumes.
-4. In Quotaburn, refresh **Accounts & quotas**. Verify both quota windows and
-   adjust the account policy to match your observed usage.
-5. In **Goals**, add a T3 folder, save a goal with its account, model, effort and
-   permissions, then **Activate** it. Only one saved goal can be active.
-6. Review the forecast, then **Enable automation** when ready.
+4. In Quotaburn, open **Accounts & limits**. Check both quota windows and set the
+   limits of each account.
+5. In **Goals**, choose a conversation already running in T3 and check **Keep going
+   until it is done**, or click **New goal**, then **Start**. Only one goal is active
+   at a time.
+6. Confirm **Automation on** when Quotaburn asks.
+
+| Page | Use |
+| --- | --- |
+| Goals | Conversations in `/goal` or persistent effort, started in T3 or in Quotaburn. |
+| Conversations | Everything running in T3, by account. Pause, resume, and choose how a shared profile changes account. |
+| Accounts & limits | The only place to set limits, and the weekly plan. |
+| Campaigns | Optional. A period when chosen goals can use quota outside the weekly plan. |
 
 Approvals and model output remain in T3. Default permissions require approval.
 Claude setup and troubleshooting are in [Configuration](docs/CONFIGURATION.md).
@@ -119,12 +128,11 @@ your other settings. Codex asks you to approve a new hook: run `codex`, then
 
 | Limit | Managed goal | Your own T3 conversations |
 | --- | --- | --- |
-| Session quota | Held | Held if enabled for the account |
-| Weekly quota | Stopped, then replanned | Held if enabled for the account |
+| 5-hour limit | Held | Held if enabled for the account |
+| Weekly limit | Stopped, then replanned | Held if enabled for the account |
 
 The **Conversations** page controls your own T3 conversations, without any goal or
-campaign. For each account, set the 5-hour and weekly thresholds and click **Start**.
-You can also **Pause** or **Resume** a running conversation at any time, or keep one
+campaign. Click **Start** for an account to pause them at its limits. You can also **Pause** or **Resume** a running conversation at any time, or keep one
 paused after the reset. Automatic pauses are off by default. Sessions outside T3 are
 never held. See [Hooks](docs/CONFIGURATION.md#hooks) for details and a separate T3 server.
 
@@ -132,7 +140,9 @@ never held. See [Hooks](docs/CONFIGURATION.md#hooks) for details and a separate 
 
 With two or more ChatGPT accounts, one T3 profile can use them in turn. At the
 limit of one account, the hook holds the turn, the profile changes account, and the
-same turn continues. When every account is at its limit, it waits for the first reset.
+same turn continues. When every account is at its limit, it waits for a reset. By
+default it waits for the account in use when that costs less than an hour: each account
+then serves two 5-hour windows in a row, with half as many changes.
 
 This needs T3 on Linux and the hook above. See
 [Shared Codex profile](docs/CONFIGURATION.md#shared-codex-profile) for the setup,
@@ -142,8 +152,10 @@ its costs and a warning about OpenAI's terms.
 
 | Mode | Behavior |
 | --- | --- |
-| Automatic | Estimates when work must begin to spend the usable weekly quota before reset. |
-| Immediate campaign | Runs now until its reserve, optional cap, or reset is reached. |
+| As soon as quota is available | Runs now, waits at the limits, and continues after each reset. Default for new goals and T3 goals. |
+| Weekly plan | Estimates when work must begin to spend the planned weekly quota before reset. |
+| Only during a campaign | Waits for a campaign that includes the goal. |
+| Immediate campaign | Runs now until the account limits, its optional cap, or the weekly reset. |
 | Scheduled campaign | Runs within optional start/end dates. Blank start means now; blank end means no end date. |
 | Before planned reset | Uses a chosen deadline, for example before a manual reset credit expires. Applying the credit remains a separate opt-in rule. |
 | Test one turn | Explicitly confirmed diagnostic in a separate conversation; consumes real quota. |
@@ -152,9 +164,9 @@ Account defaults:
 
 | Setting | Default |
 | --- | --- |
-| Weekly plan | One share of 100%, before the weekly reset |
-| Weekly quota to keep | 10% remaining |
-| Session quota to keep | 5% remaining |
+| 5-hour limit | 3% remaining |
+| Weekly limit | 1% remaining |
+| Weekly plan | One share of 90%, before the weekly reset |
 | Time to use one full window | 60 minutes |
 | Start ahead of deadline | 60 minutes |
 | Quota refresh | 60 seconds |

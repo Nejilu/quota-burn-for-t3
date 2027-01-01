@@ -16,6 +16,19 @@ Models, effort options and permissions come from T3's provider catalog. Save
 separate goals for different providers. Only one goal is selected globally; there
 is no priority queue or fallback to another saved goal when it finishes.
 
+### Limits
+
+Each account has one pair of limits: the 5-hour quota and the weekly quota to leave
+unused. Set them in **Accounts & limits**. Goals, campaigns, held conversations and
+account changes all use them. The defaults are 3% and 1%.
+
+Before 0.7, goals, campaigns and conversations had separate values. The update keeps
+the values of conversations. The weekly quota that goals had to keep becomes an
+unscheduled part of the weekly plan, so that goals do not spend more than before. An
+account excluded from automatic scheduling becomes a paused account.
+
+**Pause account** stops all use by Quotaburn, including by a shared profile.
+
 ### Claude Code
 
 1. Enable the default Claude instance in T3. If T3 cannot locate Claude, configure
@@ -50,8 +63,9 @@ sends a minimal `Continue.` in the same conversation.
 ## Hooks
 
 A hook is a command that the agent runs before its next step. Quotaburn's hook
-asks the local service whether to wait. It sends the conversation identifier only:
-no prompt, tool argument or transcript.
+asks the local service whether to wait. It sends the conversation identifier, and for
+a [shared profile](#shared-codex-profile) the account in use and its latest quota. It
+never sends a prompt, tool argument or transcript.
 
 | Agent | Hook | Installed in |
 | --- | --- | --- |
@@ -71,8 +85,8 @@ shadow home), opening Codex there can create `slash_command_usage.json` and
 `slash_command_usage.lock`. T3 then refuses to start that account until you replace
 them with links to the main Codex home.
 
-**Managed goals.** The session reserve, a stale or unreadable quota and other
-manual work hold the turn. The weekly reserve, a pause, a campaign end and safety
+**Managed goals.** The 5-hour limit, a stale or unreadable quota and other
+manual work hold the turn. The weekly limit, a pause, a campaign end and safety
 checks still use Stop. If no hook has answered during a run, Quotaburn uses Stop
 immediately. If the hook has answered but the turn does not reach it, Stop follows
 after 3 minutes, or 30 minutes while a tool runs or T3 waits for you. Time on hold
@@ -88,10 +102,10 @@ automation mode, including Observation.
 | Resume | Continue now. If a limit is reached, ignore it until its reset. |
 | Disable auto-resume | Keep a conversation paused after the reset, until you resume it. |
 
-**Start** is the same setting as **Hold my T3 conversations at the limit** in the
-account policy. An unknown quota never holds a conversation. A pause ends with its
-turn: if the answer finishes first, the pause is removed. Goals are paused from the
-**Goals** page.
+An unknown quota never holds a conversation. A pause ends with its turn: if the answer
+finishes first, the pause is removed. The turns that Quotaburn starts are paused from
+the **Goals** page. The active goal always waits at the limits, even when automatic
+pauses are off for its account.
 Claude and Antigravity can only wait before a tool, so an answer without tools
 finishes normally.
 
@@ -134,21 +148,33 @@ be treated that way, and could put these accounts at risk.
 Set `QUOTA_BURN_CODEX` in the same profile if `codex` is not on T3's path.
 
 **Your own conversations.** Choose the shared profile in T3. The account changes when
-the current one reaches the **Hold when session quota is at** or **Hold when weekly
-quota is at** percentage of its policy. This does not need **Hold my T3 conversations
-at the limit**, and works while automation is paused. Conversations in the accounts'
-own profiles are unchanged.
+the current one reaches one of its [limits](#limits). This does not need **Start** on
+the **Conversations** page, and works while automation is off. Conversations in the
+accounts' own profiles are unchanged.
 
-**Goals.** Choose the shared profile under **Allowed accounts**. The scheduler applies
-each account's reserves, weekly shares and campaigns, and records usage on the account
+**Goals.** Choose the shared profile as the account of the goal. The scheduler applies
+each account's limits, weekly plan and campaigns, and records usage on the account
 in use. It stops the goal only when no account can continue.
+
+**When every account is at its limit**, the turn waits. Choose what it waits for on the
+**Conversations** page:
+
+| Choice | Effect |
+| --- | --- |
+| Wait for the account in use (default) | Continue on the same account after its reset, if this is at most one hour after the first reset. Each account then serves two 5-hour windows in a row: the end of one and the start of the next. |
+| Use the first account available | Continue on the account whose quota comes back first. |
+
+While another account still has quota, the change is immediate. The only exception, with
+the default choice, is a reset of the account in use within five minutes.
 
 **What to expect**
 
 - All conversations open in this profile change account together.
-- The prompt cache followed to the new account in our checks. OpenAI does not promise
-  it: without it, the new account reads the whole conversation again.
-- An account with less than 5% to spend is not used.
+- A change can lose the prompt cache: the new account then reads the whole conversation
+  again. Some of our changes kept it, others did not.
+- An account with less than 10% of its 5-hour quota to spend is not used.
+- Codex reports its quota after each request, and the relay passes it on. A single long
+  request can still go past a limit.
 - An account with an unknown quota is not used.
 - After a failed change, that account is not tried again for five minutes.
 
@@ -158,29 +184,33 @@ these profiles enabled, and sign in or out there.
 
 ## Automatic decision loop
 
+A goal set to **As soon as quota is available** starts at once and only follows the
+account limits. The calculation below is for goals that follow the weekly plan.
+
 Quota windows come from the provider. Quotaburn does not start, reset or extend
 the five-hour window itself.
 
 The scheduler checks managed work every two seconds and refreshes provider quotas
-every 60 seconds by default (configurable from 30 to 600). For each decision:
+every 60 seconds by default (configurable from 30 to 600). An account in use near one of
+its limits is read every 20 seconds, except Claude. For each decision:
 
-1. Check global mode, account policy, the selected goal, T3 occupancy and quota
+1. Check that automation is on, the account, the selected goal, T3 occupancy and quota
    validity. Observation computes decisions without dispatching automatic work.
-2. Subtract the weekly reserve from the remaining weekly quota. If a campaign has
+2. Subtract the weekly limit from the remaining weekly quota. If a campaign has
    a cumulative cap, also restrict the budget to its unspent portion.
 3. Project capacity from the current session through the relevant deadline
    (weekly reset, or an earlier campaign deadline). Use the current session's
    remaining quota and stop each projected window at that deadline.
-4. Limit every projected session by its reserve and available time. Convert time
+4. Limit every projected session by the 5-hour limit and available time. Convert time
    to weekly points using `weekly points per window / time to use one full window`.
    A final 15-minute session is therefore not counted as a whole window.
 5. Find the latest start that leaves enough projected capacity to spend the
    budget. Subtract **Start ahead of deadline** from that start. If capacity is
    already insufficient, start as soon as the other checks allow.
-6. While work runs, monitor reserves, campaign limits, goal state and freshness.
-   At the session reserve, hold the turn (or Stop it without a hook) until a fresh
+6. While work runs, monitor the account limits, campaign limits, goal state and freshness.
+   At the 5-hour limit, hold the turn (or Stop it without a hook) until a fresh
    quota after the reset.
-   At the weekly reserve, stop until the next eligible budget or reset.
+   At the weekly limit, stop until the next eligible budget or reset.
 
 Future session boundaries are projections based on the reported session duration;
 actual counters and resets remain authoritative. The calculation is repeated
@@ -194,12 +224,12 @@ per account, not fixed subscription ratios.
 New starts require readings less than three minutes old. Running work is suspended
 after five minutes without fresh quota data. T3 keeps a Claude reading for five
 minutes, so both limits are five minutes longer for Claude; explicit provider unavailability or
-invalid windows can stop it sooner. Quota reporting and Stop latency mean reserves
+invalid windows can stop it sooner. Quota reporting and Stop latency mean limits
 are monitored targets, not exact spending guarantees.
 
 ### Weekly plan
 
-Set it in the account policy. A plan has 1 to 10 shares of the weekly quota:
+Set it in **Accounts & limits**, for goals that use it. A plan has 1 to 10 shares of the weekly quota:
 
 | Moment | Use |
 | --- | --- |
@@ -210,16 +240,34 @@ Set it in the account policy. A plan has 1 to 10 shares of the weekly quota:
 - Shares add up and follow the account's real usage. With 30% at the start and 20%
   after two days, Quotaburn stops at 30% used, then continues to 50% after two days.
   Your own usage counts, so a share you already used is not started.
-- A share still waits for session quota, and **Weekly quota to keep** still applies.
+- A share still waits for session quota, and the weekly limit still applies.
 - When a share is used, the goal stops and continues with the next share.
 - Shares below 100% in total leave the rest for you.
 - An early provider reset starts a new week: the plan begins again.
 - A goal never carries the previous week's share into a new week.
-- Campaigns use their own limits and ignore the weekly plan.
+- Campaigns and goals that run as soon as quota is available ignore the weekly plan.
 
-The default is one share of 100% before the weekly reset.
+The default is one share of 90% before the weekly reset.
 
 ## Goals, Stop and resume
+
+**Goals started in T3.** A conversation appears in **Goals** by itself when it has a
+`/goal`, or when it runs with persistent effort. Its name, text, model and permissions
+follow T3. Quotaburn only watches it until you check **Keep going until it is done**:
+
+- At a limit, the turn waits, or changes account in a shared profile.
+- If the provider stops it at a limit anyway, Quotaburn continues it after the reset in
+  the same conversation.
+- If you stop it in T3, if it fails or if it finishes, Quotaburn does not restart it.
+
+Removing it from the list keeps the conversation. It comes back with its next turn.
+
+**Persistent effort** is one long turn without a native goal. Quotaburn sends the text of
+the goal as an ordinary message, then `Continue.` if it was stopped. The goal is complete
+when this turn ends normally.
+
+**New goal** can use any T3 conversation, including one that is running: the goal starts
+when its current answer ends. A conversation belongs to one goal only.
 
 On supported T3 protocol 2 providers, the saved text is sent as `/goal <text>`.
 No generic instruction or continuation paragraph is appended. Native providers
@@ -232,9 +280,9 @@ through T3's native `/goal resume` handling; Claude and Antigravity use a minima
 
 Activating a different goal pauses the previous selection and requests Stop before
 replacement work starts. Completion or a block does not select another goal.
-A human message in a managed conversation hands control back and pauses its goal;
-activate it again to allow scheduling. Manual work on the same account or repository
-takes priority. Unknown submissions are reconciled with T3 before retrying.
+A human message in a managed conversation hands control back: the goal stays active, and
+Quotaburn continues it only after a stop at a limit. Manual work on the same account or
+repository takes priority over goals that follow the weekly plan or a campaign. Unknown submissions are reconciled with T3 before retrying.
 
 Optional goal limits default to unlimited. A duration limit applies to each native
 root turn, not the entire goal. Child agents are excluded from the root-turn count.
@@ -248,7 +296,8 @@ Other projects and the global restart preference are preserved.
 
 ## Campaigns and reset credits
 
-Campaign reserves override account reserves while the campaign applies. Immediate
+Campaigns are optional. During a campaign, its goals ignore the weekly plan; the account
+limits still apply. Goals that run as soon as quota is available do not need one. Immediate
 mode has no dates. Scheduled mode accepts blank start/end dates. Before-reset mode
 requires its chosen deadline. A campaign ends at the weekly reset unless continuation
 after reset is explicitly enabled.
@@ -273,10 +322,10 @@ public API. Neither provider's real redemption path has been validated end to en
 | Symptom | Check |
 | --- | --- |
 | T3 asks for a pairing token | Run `Start-T3.cmd` or `npm.cmd run t3:open` for a fresh pairing link. |
-| Account visible, no automatic work | Verify login, both quota windows, freshness, global mode, account policy and an active goal. Read the decision log. |
+| Account visible, no automatic work | Verify login, both quota windows, freshness, automation, account limits and an active goal. Read the decision log. |
 | A turn is stopped instead of held | Install the hooks. For Codex, approve the hook in `/hooks`. Restart the conversation if its agent was already running. |
 | Goal waits for approval | Open its conversation in T3 and respond there. |
-| Work does not resume after reset | Refresh quotas; check T3 occupancy, account reserve and the selected goal. |
+| Work does not resume after reset | Refresh quotas; check T3 occupancy, account limits and the selected goal. |
 | Port already in use | Use the existing instance or free the port; do not run two checkouts against the same data. |
 | Need a connection diagnostic | `npm.cmd run t3:check` reads the API and may register this checkout as a T3 project. It performs no inference or reset. |
 

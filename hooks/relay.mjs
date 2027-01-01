@@ -45,7 +45,7 @@ async function writePrivate(file,text) {
 export class Relay {
   constructor({accounts,home,dir}) {
     if(accounts.some(a=>resolve(a.home)===resolve(home)))throw Error('The shared profile needs its own Codex home.');
-    Object.assign(this,{accounts,home:resolve(home),dir,active:null,token:null,email:null,child:null,ready:false,grace:5000,sequence:0,pending:new Map(),chain:Promise.resolve()});
+    Object.assign(this,{accounts,home:resolve(home),dir,active:null,limits:null,left:null,changing:false,token:null,email:null,child:null,ready:false,grace:5000,sequence:0,pending:new Map(),chain:Promise.resolve()});
     this.state=join(dir,`${basename(this.home)}.json`);
     this.address=process.platform==='win32'?`\\\\.\\pipe\\quota-burn-${process.pid}-${Date.now()}`:join(dir,`${process.pid}.sock`);
   }
@@ -85,10 +85,19 @@ export class Relay {
       if(line.includes(PREFIX)){const message=this.parse(line),waiting=message&&this.pending.get(message.id);
         if(waiting){this.pending.delete(message.id);message.error?waiting.reject(Error('Codex refused the request.')):waiting.resolve(message.result);return;}
         if(typeof message?.id==='string'&&message.id.startsWith(PREFIX))return;}
+      if(line.includes('"account/rateLimits/updated"'))this.observe(this.parse(line)?.params?.rateLimits);
       forward(child.stdout,output,line);
     });
     input.on('end',()=>child.stdin.end());child.stdin.on('error',()=>{});
     child.on('close',()=>{for(const {reject} of this.pending.values())reject(Error('Codex stopped.'));this.pending.clear();});
+  }
+  // Codex reports the quota after each request, without naming the account. Ignore a
+  // late report of the account just left: its reset dates give it away.
+  observe(limits) {
+    if(!limits||this.changing||limits.limitId&&limits.limitId!=='codex'||!limits.primary&&!limits.secondary)return;
+    const same=key=>Math.abs((limits[key]?.resetsAt||0)-(this.left[key]?.resetsAt||0))<=2;
+    if(this.left&&same('primary')&&same('secondary'))return;
+    this.limits={account:this.active,checkedAt:new Date().toISOString(),primary:limits.primary||null,secondary:limits.secondary||null};
   }
   parse(line){try{return JSON.parse(line);}catch{return null;}}
   request(method,params,timeout=RELOAD_MS) {
@@ -118,9 +127,10 @@ export class Relay {
   use(id) {
     return this.serial(async()=>{
       this.account(id);if(id===this.active)return;
-      const previous=this.active;
-      try{const login=await this.write(id);await this.reload(login.email);this.active=id;}
+      const previous=this.active;this.changing=true;
+      try{const login=await this.write(id);await this.reload(login.email);this.active=id;this.left=this.limits;this.limits=null;}
       catch(error){const login=await this.write(previous);await this.reload(login.email).catch(()=>{});throw error;}
+      finally{this.changing=false;}
     });
   }
   // Follow the account's own home when Codex renews the sign-in there.
@@ -137,7 +147,7 @@ export class Relay {
       socket.on('data',async chunk=>{
         text+=chunk;if(text.length>2000){socket.destroy();return;}
         if(!text.includes('\n'))return;const line=text;text='';
-        let reply;try{const {use}=JSON.parse(line);if(use!==undefined)await this.use(use);reply={account:this.active};}catch(error){reply={account:this.active,error:error.message};}
+        let reply;try{const {use}=JSON.parse(line);if(use!==undefined)await this.use(use);reply={account:this.active,...(this.limits?{limits:this.limits}:{})};}catch(error){reply={account:this.active,error:error.message};}
         socket.end(JSON.stringify(reply)+'\n');
       });
     });

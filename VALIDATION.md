@@ -53,12 +53,15 @@ reached by raising the thresholds, not by spending the quota.
 | Conversation started by the user, two account changes | One turn and one message; every command ran once and the answer was complete. |
 | Managed single turn, two account changes | Same result; usage moved to the account in use. |
 | Both accounts at their limit, then one available | Held for 29 seconds without any model request, then the same turn continued on that account. |
-| Prompt cache after a change | 96 to 99% of about 15,000 tokens still came from the cache. |
+| Prompt cache after a change | 96 to 99% of about 15,000 tokens still came from the cache. Later changes in long conversations kept between 4 and 100%. |
 | Time to change account | About one second. |
 
 ## Not validated end to end
 
-- A shared Codex profile over real resets, over several days, or with long conversations.
+- A shared Codex profile over real resets or over several days, and two 5-hour windows in
+  a row on each account.
+- Goals started in T3, persistent effort and their continuation after a real limit.
+  Simulated tests only.
 
 - Codex and Antigravity holds longer than about a minute. A Codex turn held for
   11 minutes by a similar hook did continue in T3.

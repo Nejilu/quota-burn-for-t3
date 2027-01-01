@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { isBusy, userIntervened, campaignEnd, plan, quotaWindowsValid, weeklyKeep } from './planner.mjs';
 import { extraQuotaBlock,readingMaxAge,unstarted } from './providers.mjs';
 import { nativeSessions } from './gate.mjs';
-import { earliest,nextAccount,otherAccounts,sharedAccounts } from './shared.mjs';
+import { earliest,nextAccount,otherAccounts,sharedAccounts,staysOn } from './shared.mjs';
+import { goalKind,persistentEffort } from './goals.mjs';
 
 const iso=()=>new Date().toISOString();
 const workStates=new Set(['queued','preparing','starting','running','waiting']);
@@ -24,7 +25,8 @@ export async function launchV2(project,account,campaign,{single=false}={}) {
   if(this.requireWatchdog){const guard=this.store.get('watchdog','global');if(!guard||Date.now()-Date.parse(guard.checkedAt)>15000)throw new Error('Quotaburn watchdog is not ready.');try{if(process.env.QP_WATCHDOG_MODE!=='external')process.kill(guard.pid,0);}catch{throw new Error('Quotaburn watchdog is not running.');}}
   const instance=account.instances.find(i=>project.instanceIds.includes(i.id));
   if(!instance)throw new Error('Account not allowed for this goal.');
-  const native=!single;
+  // Persistent effort is one long turn: the goal is an ordinary message, without /goal.
+  const persistent=!single&&persistentEffort(project.options),native=!single&&!persistent;
   if(native&&!instance.nativeGoals)throw new Error('This T3 provider does not advertise native /goal support. Single turns remain available.');
   // Protect only projects that the user has explicitly selected for managed work.
   await this.t3.protectProject(project.t3ProjectId);
@@ -37,36 +39,38 @@ export async function launchV2(project,account,campaign,{single=false}={}) {
     const previous=project.lastSentMessages?.[instance.id];
     const human=thread.messages.filter(m=>m.role==='user'&&(!m.createdBy||m.createdBy==='user')).at(-1);
     if(previous&&human?.id!==previous){project.state='paused';project.reason='Human intervention in T3.';this.store.put('projects',project);throw new Error(project.reason);}
-    if(thread.goal&&!sameGoal(thread.goal.objective,project.nativeObjectives?.[instance.id]))throw new Error('This native goal is not owned by Quotaburn. Use a dedicated conversation.');
+    if(native&&thread.goal&&!sameGoal(thread.goal.objective,project.nativeObjectives?.[instance.id]))throw new Error('This native goal is not owned by Quotaburn. Use a dedicated conversation.');
   }
   const objective=project.goal;
   const resumes=native&&thread?.goal&&sameGoal(thread.goal.objective,objective)&&thread.goal.status!=='complete';
   // Claude retains its native goal across Stop and resumes on the next message.
   // Antigravity keeps its goal after Stop, but T3 then stops reporting it.
   const stopped=native&&instance.driver==='antigravity'&&thread&&!thread.goal&&project.stoppedGoals?.[instance.id]===threadId&&sameGoal(project.nativeObjectives?.[instance.id],objective);
-  const text=native?(resumes||stopped?(instance.driver==='codex'?'/goal resume':'Continue.'):`/goal ${objective}`):project.goal;
+  const given=persistent&&!!thread&&sameGoal(project.nativeObjectives?.[instance.id],objective);
+  const text=native?(resumes||stopped?(instance.driver==='codex'?'/goal resume':'Continue.'):`/goal ${objective}`):given?'Continue.':project.goal;
   threadId ||= randomUUID();
-  const run={id:randomUUID(),wireProtocol:2,native,projectId:project.id,projectName:project.name,accountId:account.id,instanceId:instance.id,driver:instance.driver,
+  const run={id:randomUUID(),wireProtocol:2,native,persistent,projectId:project.id,projectName:project.name,accountId:account.id,instanceId:instance.id,driver:instance.driver,
     campaignId:campaign?.id||null,threadId,messageId:randomUUID(),commandId:randomUUID(),createCommandId:randomUUID(),
     status:'prepared',startedAt:iso(),baselineUserIds:(thread?.messages||[]).filter(m=>m.role==='user').map(m=>m.id),single,
     model:project.model,maxMinutes:project.maxMinutes,nativeTurnIds:[],countedTurns:0,objective:native?objective:null};
   // A single turn also runs for a goal that is not activated. Pausing it still stops it.
   if(single&&project.state==='paused')run.inactiveGoal=true;
+  run.now=!single&&!campaign&&project.when==='now';
   weeklyKeep(run,account,this.policy(account.id));
   const modelSelection={instanceId:instance.id,model:project.model,options:project.options};
   run.command={type:'message.dispatch',commandId:run.commandId,threadId,messageId:run.messageId,text,attachments:[],modelSelection,dispatchMode:{type:'start_immediately'}};
   this.store.put('runs',run);
   if(!single){project.bindings={...project.bindings,[instance.id]:threadId};project.lastSentMessages={...project.lastSentMessages,[instance.id]:run.messageId};
-    if(native){project.nativeObjectives={...project.nativeObjectives,[instance.id]:objective};if(project.stoppedGoals){const {[instance.id]:_,...rest}=project.stoppedGoals;project.stoppedGoals=rest;}}this.store.put('projects',project);}
+    project.nativeObjectives={...project.nativeObjectives,[instance.id]:objective};if(project.stoppedGoals){const {[instance.id]:_,...rest}=project.stoppedGoals;project.stoppedGoals=rest;}this.store.put('projects',project);}
   try{
-    if(!thread)await this.t3.dispatch({type:'thread.create',commandId:run.createCommandId,threadId,projectId:project.t3ProjectId,title:`QP · ${project.name}`,modelSelection,runtimeMode:project.runtimeMode,interactionMode:'default',branch:null,worktreePath:null});
+    if(!thread)await this.t3.dispatch({type:'thread.create',commandId:run.createCommandId,threadId,projectId:project.t3ProjectId,title:project.name,modelSelection,runtimeMode:project.runtimeMode,interactionMode:'default',branch:null,worktreePath:null});
     else{
       await this.t3.dispatch({type:'thread.runtime-mode.set',commandId:randomUUID(),threadId,runtimeMode:project.runtimeMode});
       await this.t3.dispatch({type:'thread.model-selection.set',commandId:randomUUID(),threadId,modelSelection});
     }
     await this.t3.dispatch(run.command);
     run.status='running';this.store.put('runs',run);project.lastRunAt=run.startedAt;this.store.put('projects',project);
-    this.store.log('launch',`${native?'Native goal':'Turn'} started: ${project.name}`,{runId:run.id,threadId});
+    this.store.log('launch',`${native?'Native goal':persistent?'Persistent work':'Turn'} started: ${project.name}`,{runId:run.id,threadId});
   }catch(error){run.status='unknown';run.error='Submission uncertain: check the conversation before retrying.';this.store.put('runs',run);this.store.log('uncertain',run.error,{runId:run.id},'error');throw error;}
   return run;
 }
@@ -96,11 +100,11 @@ function finish(engine,run,p,status,reason){
   p.nextEligibleAt=new Date(Date.now()+RUN_RETRY_DELAY_MS).toISOString();
   if(reason){p.state=reason.state;p.reason=reason.text;}
   engine.store.put('runs',run);engine.store.put('projects',p);
-  engine.store.log('turn',`${run.native?'Native goal':'Turn'} ${status}: ${p.name}`,{runId:run.id,projectId:p.id});
+  engine.store.log('turn',`${run.native?'Native goal':run.persistent?'Persistent work':'Turn'} ${status}: ${p.name}`,{runId:run.id,projectId:p.id});
 }
 
-function holdUntil(a,reserves,{stale,limit}){
-  if(stale||!limit||!a?.session||100-a.session.usedPercent>reserves.sessionReserve)return null;
+function holdUntil(a,policy,{stale,limit}){
+  if(stale||!limit||!a?.session||100-a.session.usedPercent>policy.sessionReserve)return null;
   return a.session.resetsAt||null;
 }
 
@@ -131,7 +135,9 @@ export async function pollNativeRun(run,{changed=false}={}) {
   try{thread=await this.t3.readThread(run.threadId);}catch(error){run.error='T3 state unavailable; submission is not retried.';this.store.put('runs',run);return;}
   run.lastObservedAt=iso();
   if(userIntervened(thread,run)||(run.native&&thread.goal&&!sameGoal(thread.goal.objective,run.objective))){
-    finish(this,run,p,'handed-off',{state:'paused',text:'Human intervention in T3.'});return;
+    // The user continues the same work in T3: follow it there, and keep the goal active.
+    const continues=p.state==='ready'&&!run.single&&goalKind(thread)&&(!thread.goal||!run.native||sameGoal(thread.goal.objective,run.objective));
+    finish(this,run,p,'handed-off',continues?null:{state:'paused',text:'Human intervention in T3.'});return;
   }
   const message=thread.messages.find(m=>m.id===run.messageId);
   if(!message){if(Date.now()-Date.parse(run.startedAt)>30000){run.status='unknown';this.store.put('runs',run);}return;}
@@ -145,25 +151,27 @@ export async function pollNativeRun(run,{changed=false}={}) {
   p.turns=(p.turns||0)+Math.max(0,ids.length-(run.countedTurns||0));run.nativeTurnIds=ids;run.countedTurns=ids.length;
   run.output=thread.messages.filter(m=>m.role==='assistant'&&owned.has(m.runId)).map(m=>m.text).join('\n').slice(-6000);
   run.goal=thread.goal;run.nativeSessions=nativeSessions(thread);
+  run.now=!run.single&&!run.campaignId&&p.when==='now';
   const a=this.accounts().find(a=>a.id===run.accountId),policy=this.policy(run.accountId);
   const c=run.campaignId?this.store.get('campaigns',run.campaignId):null;
   const keep=a?.weekly?weeklyKeep(run,a,policy):policy.weeklyReserve;
-  const reserves={weeklyReserve:c?.weeklyReserve??policy.weeklyReserve,sessionReserve:c?.sessionReserve??policy.sessionReserve};
   const latestNative=[...turns].sort((a,b)=>Date.parse(b.startedAt)-Date.parse(a.startedAt))[0];
   if(run.holdTurn!==latestNative?.id){run.holdTurn=latestNative?.id;run.heldMs=0;}
   const heldMs=(run.heldMs||0)+(run.heldSince?Date.now()-Date.parse(run.heldSince):0);
   const expired=run.maxMinutes>0&&Date.now()-Date.parse(latestNative?.startedAt||run.startedAt)-heldMs>run.maxMinutes*60000;
   const stale=!a||!a.checkedAt||!Number.isFinite(Date.parse(a.checkedAt))||Date.now()-Date.parse(a.checkedAt)>readingMaxAge(a,300000);
   const invalidQuota=a&&(!quotaWindowsValid(a)||['auth','unknown'].includes(plan(a,policy,c).code)||Date.parse(a.checkedAt)>Date.now()+60000||[a.session,a.weekly].some(w=>w&&!unstarted(w)&&(!Number.isFinite(Date.parse(w.resetsAt))||Date.parse(w.resetsAt)<=Date.now())));
-  const limit=a&&(invalidQuota||extraQuotaBlock(a,reserves)||a.unavailable||!a.weekly||100-a.weekly.usedPercent<=(c?reserves.weeklyReserve:keep)||a.session&&100-a.session.usedPercent<=reserves.sessionReserve);
+  const limit=a&&(invalidQuota||extraQuotaBlock(a,policy)||a.unavailable||!a.weekly||100-a.weekly.usedPercent<=keep||a.session&&100-a.session.usedPercent<=policy.sessionReserve);
   const shareUsed=!c&&a?.weekly&&100-a.weekly.usedPercent<=keep&&100-a.weekly.usedPercent>policy.weeklyReserve;
   // The weekly budget ends the work. Other limits only suspend it.
-  const extra=a&&extraQuotaBlock(a,reserves);
-  const spent=a?.weekly&&100-a.weekly.usedPercent<=(c?reserves.weeklyReserve:keep)||extra?.code==='reserve'&&extra.kind!=='session'||a&&plan(a,policy,c).code==='auth';
+  const extra=a&&extraQuotaBlock(a,policy);
+  const spent=a?.weekly&&100-a.weekly.usedPercent<=keep||extra?.code==='reserve'&&extra.kind!=='session'||a&&plan(a,policy,c).code==='auth';
   const working=workStates.has(current.status)||!finishedStates.has(current.status);
   const others=otherAccounts(this,run),source=sharedAccounts(this.accounts(),run.instanceId).find(m=>m.account.id===run.accountId)?.source;
   const refused=!!source&&!!this.gate?.failed(source);
-  if(!changed&&working&&!run.stopReason&&(limit||stale||refused)){
+  // Keep the account that waited, when its own session is about to start again.
+  const stays=!!source&&this.profile(run.instanceId).stay&&limit&&!stale&&!refused&&!spent&&!extra&&!a.unavailable&&100-a.session?.usedPercent<=policy.sessionReserve&&staysOn(a.session.resetsAt,!!run.heldSince);
+  if(!changed&&working&&!run.stopReason&&!stays&&(limit||stale||refused)){
     const next=nextAccount(this,run);
     if(next){
       run.accountId=next.account.id;run.campaignId=next.campaignId;delete run.week;run.hold=null;
@@ -179,18 +187,19 @@ export async function pollNativeRun(run,{changed=false}={}) {
   const repeated=summaries.length===3&&summaries.every(x=>x===summaries[0]);
   const turnsLimited=run.native&&p.maxTurns>0&&(p.turns>p.maxTurns||p.turns>=p.maxTurns&&latestNative?.status==='completed');
   const settings=this.store.settings();
-  const prohibited=settings.mode==='paused'||(!run.single&&settings.mode!=='active')||p.state==='paused'&&!run.inactiveGoal||policy.paused||(!run.single&&!policy.enabled&&!c);
-  const otherWork=(this.t3.shell?.threads||[]).some(t=>t.id!==run.threadId&&t.lineage?.rootThreadId!==run.threadId&&isBusy(t)&&
+  const prohibited=settings.mode==='paused'||(!run.single&&settings.mode!=='active')||p.state==='paused'&&!run.inactiveGoal||policy.paused;
+  // The user chose to run this goal now, beside other conversations.
+  const otherWork=!run.now&&(this.t3.shell?.threads||[]).some(t=>t.id!==run.threadId&&t.lineage?.rootThreadId!==run.threadId&&isBusy(t)&&
     (this.t3.remote||a?.instances.some(i=>i.id===t.modelSelection?.instanceId)||(this.t3.shell.projects||[]).some(s=>s.id===t.projectId&&overlappingWorkspace(s.workspaceRoot,p.repositoryRoot))));
   const guard=this.store.get('watchdog','global');
   const guardAbsent=this.requireWatchdog&&(!guard||!Number.isFinite(Date.parse(guard.checkedAt))||Date.now()-Date.parse(guard.checkedAt)>15000);
   const unsafeRecovery=this.t3.rawConfig?.settings?.autoResumeLimitedThreads===true;
   let reason=run.stopReason;
-  if(!reason){reason=repeated?'Three identical native summaries: check progress.':prohibited?'Managed work paused.':guardAbsent?'Quotaburn watchdog unavailable.':unsafeRecovery?'Disable automatic usage-limit recovery in T3.':expired?'Maximum native turn duration reached.':stale?'Quotas have been unavailable for too long.':campaignStopped?(c?.reason||'Campaign stopped.'):limit?(a?.unavailable||(shareUsed?'Weekly share used.':'Quota reserve reached.')):turnsLimited?'Native turn limit reached.':otherWork?'Manual work takes priority.':refused?'Could not change account.':null;}
+  if(!reason){reason=repeated?'Three identical native summaries: check progress.':prohibited?'Managed work paused.':guardAbsent?'Quotaburn watchdog unavailable.':unsafeRecovery?'Disable automatic usage-limit recovery in T3.':expired?'Maximum native turn duration reached.':stale?'Quotas have been unavailable for too long.':campaignStopped?(c?.reason||'Campaign stopped.'):limit?(a?.unavailable||(shareUsed?'Weekly share used.':'Quota limit reached.')):turnsLimited?'Native turn limit reached.':otherWork?'Manual work takes priority.':refused?'Could not change account.':null;}
   // Never infer completion from the end of one phase: native goals own their lifecycle.
   const goalWorking=run.native&&thread.goal?.status==='active'&&working;
   const mustStop=run.stopReason||repeated||prohibited||guardAbsent||unsafeRecovery||expired||campaignStopped||turnsLimited||spent&&!waiting.length;
-  const holding=working&&holdRun(this,run,p,thread,owned,!mustStop&&reason?{reason,until:earliest(spent?null:holdUntil(a,reserves,{stale,limit}),...waiting)}:null);
+  const holding=working&&holdRun(this,run,p,thread,owned,!mustStop&&reason?{reason,until:stays?a.session.resetsAt:earliest(spent?null:holdUntil(a,policy,{stale,limit}),...waiting)}:null);
   if(holding){run.status=holding;this.store.put('runs',run);this.store.put('projects',p);return;}
   if((working||goalWorking)&&reason){
     this.store.put('projects',p);
@@ -210,7 +219,11 @@ export async function pollNativeRun(run,{changed=false}={}) {
   if(current.status==='interrupted'&&run.native&&thread.goal?.status==='active'){finish(this,run,p,'interrupted',null);return;}
   if(current.status==='limited'&&thread.goal?.status!=='complete'){finish(this,run,p,'interrupted',null);p.nextEligibleAt=retryAt(this,run,a);this.store.put('projects',p);return;}
   if(current.status==='failed'){run.error='T3 run failed.';finish(this,run,p,'error',{state:'blocked',text:run.error});return;}
-  if(!run.native){finish(this,run,p,'completed',{state:'completed',text:'Single turn completed.'});return;}
+  if(run.persistent&&current.status==='interrupted'){
+    const stopped=(this.t3.shell?.threads||[]).find(t=>t.id===run.threadId)?.latestRunStopRequested;
+    finish(this,run,p,'interrupted',stopped?{state:'paused',text:'Stopped in T3.'}:null);return;
+  }
+  if(!run.native){finish(this,run,p,'completed',{state:'completed',text:run.persistent?'Persistent work completed.':'Single turn completed.'});return;}
   // Antigravity works until its goal is met, then T3 removes the goal.
   if(run.driver==='antigravity'&&!thread.goal){finish(this,run,p,current.status==='completed'?'completed':'interrupted',current.status==='completed'?{state:'completed',text:'Native goal completed.'}:{state:'paused',text:'Turn interrupted in T3.'});return;}
   switch(thread.goal?.status){

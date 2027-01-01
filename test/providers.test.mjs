@@ -29,10 +29,10 @@ test('Claude API accounts stay visible but cannot schedule or offer resets',asyn
   const t=new T3Adapter(),p=source('api','claudeAgent');p.usageLimits={checkedAt:iso(now),windows:[],unavailable:{reason:'unsupported'}};
   const [a]=await t.normalize(config([p]));assert.equal(a.capabilities.resetCredits,false);assert.equal(plan(a,defaultPolicy()).shouldRun,false);
 });
-test('an additional Claude weekly reserve blocks an immediate campaign',()=>{
+test('an additional Claude weekly limit blocks an immediate campaign',()=>{
   const a={id:'a',authStatus:'authenticated',checkedAt:iso(now),session:windows[2],weekly:windows[1],extraWindows:[{...windows[0],usedPercent:99}]};
-  const decision=plan(a,defaultPolicy(),{enabled:true,status:'ready',startsAt:iso(now-1000),weeklyReserve:10,sessionReserve:5,maxPoints:100},now);
-  assert.equal(decision.shouldRun,false);assert.match(decision.reason,/Fable.*reserve/);
+  const decision=plan(a,defaultPolicy(),{enabled:true,status:'ready',startsAt:iso(now-1000),maxPoints:100},now);
+  assert.equal(decision.shouldRun,false);assert.match(decision.reason,/Fable.*limit/);
 });
 test('expired or missing scoped reset timestamps never permit a new turn',()=>{
   const a={id:'a',authStatus:'authenticated',checkedAt:iso(now),session:windows[2],weekly:windows[1],extraWindows:[{...windows[0],resetsAt:null}]};

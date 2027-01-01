@@ -2,7 +2,8 @@
 // turn open and resumes in place, without Stop or a follow-up message.
 import { driverOf,readingMaxAge,unstarted } from './providers.mjs';
 import { activeStatuses,isBusy } from './planner.mjs';
-import { earliest,sessionRoom,sharedAccounts,SWITCH_ROOM } from './shared.mjs';
+import { earliest,sessionRoom,sharedAccounts,staysOn,SWITCH_ROOM } from './shared.mjs';
+import { goalThreads } from './goals.mjs';
 
 const drivers={codex:'codex',claude:'claudeAgent',antigravity:'antigravity'};
 const identifier=/^[\w.:-]{1,200}$/;
@@ -23,7 +24,7 @@ const recent=(account,now)=>!!account&&!account.unavailable&&now-Date.parse(acco
 export function conversationLimit(account,policy,now=Date.now(),held=null){
   if(!recent(account,now))return held?.until&&now-Date.parse(held.until)<UNREAD_MS?held:null;
   const hits=[];
-  for(const [window,keep,kind] of [[account.session,policy.holdSession,'session'],[account.weekly,policy.holdWeekly,'weekly']]){
+  for(const [window,keep,kind] of [[account.session,policy.sessionReserve,'session'],[account.weekly,policy.weeklyReserve,'weekly']]){
     if(!window||unstarted(window)||!Number.isFinite(window.usedPercent)||100-window.usedPercent>keep)continue;
     const reset=Date.parse(window.resetsAt);
     // The window ended after this reading. Wait for the next one if already held.
@@ -33,11 +34,34 @@ export function conversationLimit(account,policy,now=Date.now(),held=null){
   return hits.sort((a,b)=>Date.parse(b.until||0)-Date.parse(a.until||0))[0]||null;
 }
 
+// Codex reports the quota after each request. The relay passes it on, with its account.
+function reading(limits,now){
+  const at=Date.parse(limits?.checkedAt),windows={};if(!Number.isFinite(at)||at>now+5000)return null;
+  for(const w of [limits.primary,limits.secondary]){
+    if(!w||!Number.isFinite(w.usedPercent)||w.usedPercent<0||w.usedPercent>100||!Number.isFinite(w.resetsAt)||!(w.windowDurationMins>0))continue;
+    windows[w.windowDurationMins>1440?'weekly':'session']={usedPercent:w.usedPercent,resetsAt:new Date(w.resetsAt*1000).toISOString()};
+  }
+  return windows.session||windows.weekly?{at,...windows}:null;
+}
+
 // The limit behind a hold. A pause chosen by the user is not one.
 const heldLimit=(waiter,account)=>waiter?.accountId!==account.id?null:waiter.pause?waiter.limit:waiter;
 
 export class Gate {
-  constructor(engine){this.engine=engine;this.answered={};this.waiters=new Map();this.seen=new Map();this.sessions=new Map();this.missed=new Map();this.skipped=new Map();this.refused=new Map();}
+  constructor(engine){this.engine=engine;this.answered={};this.waiters=new Map();this.seen=new Map();this.sessions=new Map();this.missed=new Map();this.skipped=new Map();this.refused=new Map();this.readings=new Map();}
+  // The account with its most recent quota, from T3 or from Codex itself.
+  latest(account){
+    const r=account.instances?.filter(i=>!i.shared).map(i=>this.readings.get(i.id)).find(Boolean);
+    if(!r||account.unavailable||r.at<=Date.parse(account.checkedAt))return account;
+    const merge=kind=>account[kind]&&r[kind]?{...account[kind],...r[kind]}:account[kind];
+    return {...account,session:merge('session'),weekly:merge('weekly'),checkedAt:new Date(r.at).toISOString()};
+  }
+  // The account a shared profile runs on. It stays the same between two turns.
+  used(source){
+    const store=this.engine.store;
+    for(const id of new Set(this.engine.accounts().flatMap(a=>a.instances).filter(i=>i.shared?.includes(source)).map(i=>i.id)))
+      if(store.get('using',id)?.source!==source)store.put('using',{id,source,since:new Date().toISOString()});
+  }
   failed(source,now=Date.now()){return (this.refused.get(source)||0)>now;}
   live(now=Date.now()){for(const [id,w] of this.waiters)if(now-w.lastSeen>WAITER_TTL_MS)this.waiters.delete(id);return [...this.waiters.values()];}
   holding(runId){return this.live().some(w=>w.runId===runId);}
@@ -90,13 +114,14 @@ export class Gate {
     return {...thread,pause:pause.kind,limit:limit||null,reason,until:limit?.until||null};
   }
 
-  async decide({provider,session,root,id,account,failed}={}){
+  async decide({provider,session,root,id,account,failed,limits}={}){
     const driver=drivers[provider],ids=[session,root].filter(v=>typeof v==='string'&&identifier.test(v)),now=Date.now();
     if(!driver||!ids.length||typeof id!=='string'||!identifier.test(id))return {hold:false};
     this.answered[driver]=new Date(now).toISOString();
     const previous=this.waiters.get(id)||null;
     // Set when the conversation runs behind the relay: the account in use.
     const source=driver==='codex'&&typeof account==='string'&&identifier.test(account)?account:null;
+    if(source){const r=limits?.account===source?reading(limits,now):null;if(r)this.readings.set(source,r);this.used(source);}
     if(source&&typeof failed==='string'&&identifier.test(failed)&&failed!==source){
       if(!this.failed(failed,now))this.engine.store.log('account',`Could not change to account: ${this.name(failed)}`,{},'error');
       this.refused.set(failed,now+FAILED_MS);
@@ -142,17 +167,18 @@ export class Gate {
   }
 
   async conversation(driver,ids,previous,now){
-    const engine=this.engine;
+    const engine=this.engine,goal=engine.activeGoal(),mine=a=>!!goal&&a.instances.some(i=>goal.instanceIds.includes(i.id));
     const limited=engine.accounts().filter(a=>driverOf(a)===driver).map(a=>{
       const policy=engine.policy(a.id);
-      return policy.holdConversations&&{account:a,limit:conversationLimit(a,policy,now,heldLimit(previous,a))};
+      return (policy.holdConversations||mine(a))&&{account:a,limit:conversationLimit(a,policy,now,heldLimit(previous,a))};
     }).filter(x=>x?.limit);
     const own=engine.accounts().filter(a=>driverOf(a)===driver).flatMap(a=>a.instances.map(i=>i.id));
     const pauses=engine.store.list('pauses').map(p=>p.instanceId).filter(id=>own.includes(id));
     if(!limited.length&&!pauses.length)return null;
     const thread=await this.thread(ids,[...limited.flatMap(x=>x.account.instances.map(i=>i.id)),...pauses],now);
     if(!thread)return null;
-    const uses=a=>a.instances.some(i=>i.id===thread.instanceId),hit=limited.find(x=>uses(x.account));
+    // The active goal waits at the limits even where other conversations do not.
+    const uses=a=>a.instances.some(i=>i.id===thread.instanceId),hit=limited.find(x=>uses(x.account)&&(engine.policy(x.account.id).holdConversations||goalThreads(goal).includes(thread.threadId)));
     const target={...thread,accountId:hit?.account.id||engine.accounts().find(uses)?.id||null},paused=this.paused(target,hit?.limit);
     if(paused)return paused;
     return hit&&!((this.skipped.get(thread.threadId)||0)>now)?{...target,reason:hit.limit.reason,until:hit.limit.until}:null;
@@ -170,8 +196,11 @@ export class Gate {
     if(!reached||(this.skipped.get(thread.threadId)||0)>now)return null;
     const others=sharedAccounts(accounts,thread.instanceId).filter(m=>m.account!==current&&m.account.authStatus==='authenticated'&&!this.failed(m.source,now))
       .map(m=>({...m,policy:engine.policy(m.account.id),limit:limit(m.account)})).filter(m=>!m.policy.paused&&recent(m.account,now));
-    const next=others.filter(m=>!m.limit&&sessionRoom(m.account,m.policy.holdSession)>=SWITCH_ROOM).sort((a,b)=>sessionRoom(b.account,b.policy.holdSession)-sessionRoom(a.account,a.policy.holdSession))[0];
-    return next?{...target,reason:'Changing account.',until:null,use:next.source}:{...target,reason:reached.reason,until:earliest(reached.until,...others.map(m=>m.limit?.until))};
+    const next=others.filter(m=>!m.limit&&sessionRoom(m.account,m.policy.sessionReserve)>=SWITCH_ROOM).sort((a,b)=>sessionRoom(b.account,b.policy.sessionReserve)-sessionRoom(a.account,a.policy.sessionReserve))[0];
+    const first=earliest(reached.until,...others.map(m=>m.limit?.until)),stay=reached.kind==='session'&&engine.profile(thread.instanceId).stay;
+    // Two sessions in a row on each account, when that costs little time.
+    if(next&&!(stay&&staysOn(reached.until,previous?.waiting,now)))return {...target,reason:'Changing account.',until:null,use:next.source};
+    return {...target,waiting:true,reason:reached.reason,until:stay&&staysOn(reached.until,true,Date.parse(next?reached.until:first))?reached.until:first};
   }
   // Only conversations T3 is running qualify: other uses of the same CLI home,
   // such as scheduled quota pings and terminals, are never held.

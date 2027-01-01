@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Runs before an agent's next step. Asks Quotaburn whether to wait.
-// Sends the conversation identifier only, never prompts, tool arguments or
-// transcripts. The agent continues when Quotaburn cannot be reached.
+// Sends the conversation identifier and, for a shared profile, the account in use
+// with its quota. Never sends prompts, tool arguments or transcripts. The agent
+// continues when Quotaburn cannot be reached.
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { connect } from 'node:net';
@@ -33,8 +34,8 @@ export async function runHook(provider,input,config,{fetcher=fetch,sleep=ms=>new
   let held=false,until=null,lostAt=null,failed,switches=0;
   for(;;){
     try{
-      const account=relay?(await ask(relay).catch(()=>null))?.account:undefined;
-      const body=JSON.stringify({provider,session,root,id,account,failed});
+      const state=relay?await ask(relay).catch(()=>null):null,account=state?.account;
+      const body=JSON.stringify({provider,session,root,id,account,failed,limits:state?.limits});
       const response=await fetcher(url,{method:'POST',redirect:'error',body,signal:AbortSignal.timeout(held?TIMEOUT_MS:FIRST_TIMEOUT_MS),
         headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.token}`}});
       if(!response.ok)throw Error('Unavailable');

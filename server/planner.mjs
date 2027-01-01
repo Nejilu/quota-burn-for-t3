@@ -27,10 +27,12 @@ export function capacity(account,policy,start,deadline,{skipCurrent=false}={}) {
   return sum;
 }
 
+// A goal that runs as soon as quota is available, without the weekly plan.
+export const planNow=(account,policy,now=Date.now())=>plan(account,policy,{now:true,mode:'immediate',enabled:true,status:'ready'},now);
+
 export function plan(account,policy,campaign=null,now=Date.now()) {
   const stop=(code,reason,extra={})=>({accountId:account.id,code,reason,shouldRun:false,...extra});
   if(policy.paused)return stop('paused','Account manually paused.');
-  if(!policy.enabled&&!campaign)return stop('disabled','Automatic scheduling is disabled for this account.');
   if(account.authStatus!=='authenticated')return stop('auth','Reconnect this account in T3.');
   if(account.unavailable)return stop('unknown','T3 could not confirm the quotas for this account.');
   if(!account.weekly)return stop('unknown','The weekly quota is required.');
@@ -43,31 +45,30 @@ export function plan(account,policy,campaign=null,now=Date.now()) {
     if(campaignEnd(campaign)&&Date.parse(campaignEnd(campaign))<=now)return stop('ended','End date reached.');
     if(campaign.maxPoints!=null&&(campaign.consumedPoints||0)>=campaign.maxPoints)return stop('budget','Campaign cumulative cap reached.');
   }
-  const effective={...policy,...(campaign?{weeklyReserve:campaign.weeklyReserve,sessionReserve:campaign.sessionReserve}:{})};
-  const scoped=extraQuotaBlock(account,effective,now);if(scoped)return stop(scoped.code,scoped.reason);
+  const scoped=extraQuotaBlock(account,policy,now);if(scoped)return stop(scoped.code,scoped.reason);
   const remaining=100-account.weekly.usedPercent;
-  const week=campaign?null:weekPlan(account,effective,now),part=!!week&&week.used<week.open;
+  const week=campaign?null:weekPlan(account,policy,now),part=!!week&&week.used<week.open;
   // Without a share before the reset, only the shares already open can be used.
-  const goal=!week?100-effective.weeklyReserve:part&&!week.hasEnd?week.open:week.total;
+  const goal=!week?100-policy.weeklyReserve:part&&!week.hasEnd?week.open:week.total;
   const budget=Math.min(Math.max(0,goal-account.weekly.usedPercent),campaign?.maxPoints!=null?campaign.maxPoints-(campaign.consumedPoints||0):Infinity);
   const deadline=Math.min(weeklyReset,campaignEnd(campaign)?Date.parse(campaignEnd(campaign)):Infinity);
-  if(budget<=0)return stop('reserve',week&&week.total<100-effective.weeklyReserve?'Weekly plan completed.':'Weekly reserve reached.',{remaining,budget:0,deadline:new Date(deadline).toISOString()});
-  if(account.session&&100-account.session.usedPercent<=effective.sessionReserve)return stop('session','Session reserve reached; waiting for the next reset.',{nextAt:account.session.resetsAt,budget});
+  if(budget<=0)return stop('reserve',week&&week.total<100-policy.weeklyReserve?'Weekly plan completed.':'Weekly limit reached.',{remaining,budget:0,deadline:new Date(deadline).toISOString()});
+  if(account.session&&100-account.session.usedPercent<=policy.sessionReserve)return stop('session','Session limit reached; waiting for the next reset.',{nextAt:account.session.resetsAt,budget});
   if(week&&!part&&!week.hasEnd)return stop('wait','Waiting for the next weekly share.',{nextAt:week.next?.at,budget,remaining});
-  const total=capacity(account,effective,now,deadline),future=capacity(account,effective,now,deadline,{skipCurrent:true});
+  const total=capacity(account,policy,now,deadline),future=capacity(account,policy,now,deadline,{skipCurrent:true});
   let lo=now,hi=deadline;
-  if(total>=budget)for(let i=0;i<40;i++){const mid=(lo+hi)/2;if(capacity(account,effective,mid,deadline)>=budget)lo=mid;else hi=mid;}
-  const latest=total<budget?now:lo,trigger=latest-effective.anticipationMinutes*MINUTE;
+  if(total>=budget)for(let i=0;i<40;i++){const mid=(lo+hi)/2;if(capacity(account,policy,mid,deadline)>=budget)lo=mid;else hi=mid;}
+  const latest=total<budget?now:lo,trigger=latest-policy.anticipationMinutes*MINUTE;
   const ending=!!week?.hasEnd&&now>=trigger,shouldRun=!!campaign||part||ending;
   const target=!week?null:ending?week.total:part?week.open:null;
   const next=week?.next&&Date.parse(week.next.at)<trigger?Date.parse(week.next.at):trigger;
-  return {accountId:account.id,code:shouldRun?'run':'wait',shouldRun,reason:campaign?'Active campaign: use the available window.':ending?'This window is needed to reach the target before the reset.':part?`Weekly share available: use up to ${week.open}%.`:next!==trigger?'Waiting for the next weekly share.':'Future windows still provide enough capacity to reach the target.',budget:target===null?budget:Math.max(0,target-account.weekly.usedPercent),remaining,target,deadline:new Date(deadline).toISOString(),latestStart:new Date(latest).toISOString(),nextAt:new Date(shouldRun?now:Math.max(now,next)).toISOString(),capacity:Math.round(total*10)/10,futureCapacity:Math.round(future*10)/10,unusable:Math.max(0,Math.round((budget-total)*10)/10),estimated:true};
+  return {accountId:account.id,code:shouldRun?'run':'wait',shouldRun,reason:campaign?campaign.now?'Quota available.':'Active campaign: use the available window.':ending?'This window is needed to reach the target before the reset.':part?`Weekly share available: use up to ${week.open}%.`:next!==trigger?'Waiting for the next weekly share.':'Future windows still provide enough capacity to reach the target.',budget:target===null?budget:Math.max(0,target-account.weekly.usedPercent),remaining,target,deadline:new Date(deadline).toISOString(),latestStart:new Date(latest).toISOString(),nextAt:new Date(shouldRun?now:Math.max(now,next)).toISOString(),capacity:Math.round(total*10)/10,futureCapacity:Math.round(future*10)/10,unusable:Math.max(0,Math.round((budget-total)*10)/10),estimated:true};
 }
 
 // Weekly quota that a running goal must leave. It may finish the share it started,
 // but never carries it into the next week.
 export function weeklyKeep(run,account,policy,now=Date.now()) {
-  if(run.single||run.campaignId||!quotaWindowsValid(account))return policy.weeklyReserve;
+  if(run.single||run.campaignId||run.now||!quotaWindowsValid(account))return policy.weeklyReserve;
   const week=weekPlan(account,policy,now),decision=plan(account,policy,null,now),reset=account.weekly.resetsAt||null;
   const before=run.week?sameWeek(run.week.reset,reset)?Math.min(run.week.target,week.total):0:decision.target??week.total;
   const target=Math.max(before,week.open,decision.target||0);

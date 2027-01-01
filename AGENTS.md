@@ -19,6 +19,10 @@ Read README.md, docs/DEVELOPMENT.md and docs/PORTABILITY.md first.
 - Save goals inactive and allow only one active goal globally. Activation pauses
   the previous selection and stops its managed work before replacement dispatch.
   Goals have no priority or automatic fallback to another saved definition.
+- List goals started in T3 (native `/goal` or persistent effort) without changing them.
+  Continue one only when the user activated it, and never after a Stop, a failure or its end.
+- Each account has one pair of limits, edited in one form. Do not add limits to goals,
+  campaigns or conversations.
 - Do not enable automatic quota consumption or redeem reset credits as an
   installation side effect. Implement those policies with explicit controls.
 
@@ -53,7 +57,8 @@ Read README.md, docs/DEVELOPMENT.md and docs/PORTABILITY.md first.
   Hold Claude and Antigravity before a tool only, because T3 ends their turns when
   the model stays silent. Never approve Codex hooks for the user or write its trust data.
 - Holding the user's own conversations stays opt-in per account.
-- Hooks send conversation identifiers only. Keep `hooks/` free of dependencies.
+- Hooks send conversation identifiers only, plus the account in use and its quota for a
+  shared profile. Keep `hooks/` free of dependencies.
 - Antigravity: one managed task at a time and no automatic retry after an error.
   Never call Google directly or read its credentials.
 

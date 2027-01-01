@@ -13,7 +13,7 @@ const halves=policy([{share:50,when:'start'},{share:50,when:'end'}]);
 const at=(p,offset,used,extra)=>plan(account(start+offset,used,extra),p,null,start+offset);
 
 test('the default plan keeps one share before the reset',()=>{
-  assert.deepEqual(defaultPolicy().weeklyParts,[{share:100,when:'end',hours:0}]);
+  assert.deepEqual(defaultPolicy().weeklyParts,[{share:90,when:'end',hours:0}]);
   const p=policy(undefined);
   assert.equal(at(p,day,0).shouldRun,false);assert.equal(at(p,6.9*day,0).shouldRun,true);
 });
@@ -47,9 +47,9 @@ test('shares below 100% leave the rest unused',()=>{
   assert.equal(at(p,2*day,20).target,50);
   const done=at(p,6.9*day,50);assert.equal(done.shouldRun,false);assert.equal(done.code,'reserve');assert.equal(done.reason,'Weekly plan completed.');
 });
-test('the weekly reserve still limits the last share',()=>{
+test('the weekly limit still applies to the last share',()=>{
   const p=policy([{share:50,when:'start'},{share:50,when:'end'}],{weeklyReserve:10});
-  assert.equal(at(p,6.95*day,60).target,90);assert.equal(at(p,6.95*day,90).reason,'Weekly reserve reached.');
+  assert.equal(at(p,6.95*day,60).target,90);assert.equal(at(p,6.95*day,90).reason,'Weekly limit reached.');
 });
 test('the session reserve and an unopened week follow the usual rules',()=>{
   assert.equal(at(halves,hour,10,{session:{usedPercent:100,resetsAt:iso(start+4*hour),windowDurationMins:300}}).code,'session');
@@ -71,7 +71,7 @@ test('a running goal stops at its share, and never carries it into a new week',(
 test('campaigns and single turns ignore weekly shares',()=>{
   const now=start+hour;
   assert.equal(weeklyKeep({campaignId:'c'},account(now,60),halves,now),0);assert.equal(weeklyKeep({single:true},account(now,60),halves,now),0);
-  const c={enabled:true,status:'ready',mode:'immediate',startsAt:iso(start),weeklyReserve:5,sessionReserve:5,maxPoints:null};
+  const c={enabled:true,status:'ready',mode:'immediate',startsAt:iso(start),maxPoints:null};
   assert.equal(plan(account(now,60),halves,c,now).shouldRun,true);
 });
 test('invalid plans are refused',()=>{

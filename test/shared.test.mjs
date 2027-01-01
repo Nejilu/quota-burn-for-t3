@@ -10,7 +10,7 @@ import {T3Adapter} from '../server/t3.mjs';
 import {sharedProfiles} from '../server/shared.mjs';
 import {Relay,parseAccounts} from '../hooks/relay.mjs';
 import {askRelay,runHook} from '../hooks/hook.mjs';
-import {goalProfiles,primaryInstance,toggleProfile,conversations} from '../src/accounts.mjs';
+import {atLimit,conversationChoices,goalProfiles,primaryInstance,profileAccounts,toggleProfile,conversations} from '../src/accounts.mjs';
 
 const later=h=>new Date(Date.now()+h*3600000).toISOString(),now=()=>new Date().toISOString();
 // Accounts A and B behind one profile named pool.
@@ -18,7 +18,7 @@ function pair(){
   const f=fixture(),pool={id:'pool',name:'Shared',driver:'codex',nativeGoals:true,shared:['i','j'],models:[{id:'m',options:[]}]};
   const b={...structuredClone(f.a),id:'b',name:'B',instances:[{...f.a.instances[0],id:'j'},pool]};b.session.resetsAt=later(3);
   f.a.instances.push(pool);f.a.session.resetsAt=later(2);f.t3.accounts.push(b);f.b=b;
-  for(const id of ['a','b'])f.store.put('policies',{id,enabled:true,weeklyParts:[{share:100,when:'start',hours:0}]});
+  for(const id of ['a','b'])f.store.put('policies',{id,weeklyParts:[{share:100,when:'start',hours:0}]});
   f.store.put('projects',{...f.store.get('projects','p'),instanceIds:['pool']});
   f.read=()=>{for(const a of [f.a,b])a.checkedAt=now();};
   f.ask=(account,extra={})=>f.engine.gate.decide({provider:'codex',session:'session-'+f.engine.runs()[0].threadId,id:'hook-1',account,...extra});
@@ -29,12 +29,12 @@ async function started(){const f=pair();await f.launch();await f.engine.pollRuns
 
 test('a goal changes account at the session limit, in the same turn',async()=>{
   const f=await started();try{
-    f.a.session.usedPercent=96;await f.engine.pollRuns();
+    f.a.session.usedPercent=98;await f.engine.pollRuns();
     assert.equal(f.engine.runs()[0].accountId,'b');assert.equal(f.engine.runs()[0].status,'running');
     assert.deepEqual(await f.ask('i'),{hold:true,until:null,account:'j'});
     assert.deepEqual(await f.ask('j'),{hold:false});
     // And back, once B is spent and A has started a new session.
-    f.b.session.usedPercent=97;f.a.session={usedPercent:0,resetsAt:later(5),windowDurationMins:300};await f.engine.pollRuns();
+    f.b.session.usedPercent=98;f.a.session={usedPercent:0,resetsAt:later(5),windowDurationMins:300};await f.engine.pollRuns();
     assert.equal((await f.ask('j')).account,'i');assert.deepEqual(await f.ask('i'),{hold:false});
     assert.equal(f.stops(),0);assert.equal(f.sent(),1);
     assert.equal(f.store.events().filter(e=>e.kind==='account').length,2);
@@ -43,9 +43,9 @@ test('a goal changes account at the session limit, in the same turn',async()=>{
 
 test('a single turn changes account too, outside the schedule of the other one',async()=>{
   const f=pair();try{
-    for(const id of ['a','b'])f.store.put('policies',{id,enabled:false,weeklyParts:[{share:100,when:'end',hours:0}]});
+    for(const id of ['a','b'])f.store.put('policies',{id,weeklyParts:[{share:100,when:'end',hours:0}]});
     await f.launch({single:true});await f.engine.pollRuns();assert.deepEqual(await f.ask('i'),{hold:false});
-    f.a.session.usedPercent=96;await f.engine.pollRuns();assert.equal((await f.ask('i')).account,'j');assert.deepEqual(await f.ask('j'),{hold:false});assert.equal(f.stops(),0);
+    f.a.session.usedPercent=98;await f.engine.pollRuns();assert.equal((await f.ask('i')).account,'j');assert.deepEqual(await f.ask('j'),{hold:false});assert.equal(f.stops(),0);
   }finally{f.close();}
 });
 
@@ -64,7 +64,7 @@ test('a manual pause in a shared profile waits without changing account, and sho
 
 test('a goal waits for the first account to reset when both are at their limit',async()=>{
   const f=await started();try{
-    f.a.session.usedPercent=96;f.b.session.usedPercent=96;await f.engine.pollRuns();
+    f.a.session.usedPercent=98;f.b.session.usedPercent=98;await f.engine.pollRuns();
     assert.deepEqual(await f.ask('i'),{hold:true,until:f.a.session.resetsAt});await f.engine.pollRuns();
     assert.equal(f.engine.runs()[0].status,'held');assert.equal(f.engine.runs()[0].accountId,'a');
     f.b.session={usedPercent:0,resetsAt:later(5),windowDurationMins:300};await f.engine.pollRuns();
@@ -73,34 +73,34 @@ test('a goal waits for the first account to reset when both are at their limit',
 });
 
 test('a spent week moves a goal to the other account, waits for its session, or stops when both are spent',async()=>{
-  let f=await started();try{f.a.weekly.usedPercent=95;await f.engine.pollRuns();assert.equal(f.engine.runs()[0].accountId,'b');assert.equal(f.stops(),0);}finally{f.close();}
+  let f=await started();try{f.a.weekly.usedPercent=99;await f.engine.pollRuns();assert.equal(f.engine.runs()[0].accountId,'b');assert.equal(f.stops(),0);}finally{f.close();}
   f=await started();try{
-    f.a.weekly.usedPercent=95;f.b.session.usedPercent=96;await f.engine.pollRuns();assert.equal(f.stops(),0);
+    f.a.weekly.usedPercent=99;f.b.session.usedPercent=98;await f.engine.pollRuns();assert.equal(f.stops(),0);
     assert.deepEqual(await f.ask('i'),{hold:true,until:f.b.session.resetsAt});
   }finally{f.close();}
-  f=await started();try{f.a.weekly.usedPercent=95;f.b.weekly.usedPercent=95;await f.engine.pollRuns();assert.equal(f.stops(),1);}finally{f.close();}
+  f=await started();try{f.a.weekly.usedPercent=99;f.b.weekly.usedPercent=99;await f.engine.pollRuns();assert.equal(f.stops(),1);}finally{f.close();}
 });
 
-test('a goal never uses an account that is paused, excluded from scheduling, unread or nearly empty',async()=>{
-  for(const act of [f=>f.engine.setPolicy('b',{paused:true}),f=>f.engine.setPolicy('b',{enabled:false}),f=>{f.b.checkedAt=new Date(Date.now()-900000).toISOString();},f=>{f.b.session.usedPercent=92;}]){
-    const f=await started();try{await act(f);f.a.session.usedPercent=96;await f.engine.pollRuns();assert.equal(f.engine.runs()[0].accountId,'a');assert.equal((await f.ask('i')).account,undefined);}finally{f.close();}
+test('a goal never uses an account that is paused, unread or nearly empty',async()=>{
+  for(const act of [f=>f.engine.setPolicy('b',{paused:true}),f=>{f.b.checkedAt=new Date(Date.now()-900000).toISOString();},f=>{f.b.session.usedPercent=92;}]){
+    const f=await started();try{await act(f);f.a.session.usedPercent=98;await f.engine.pollRuns();assert.equal(f.engine.runs()[0].accountId,'a');assert.equal((await f.ask('i')).account,undefined);}finally{f.close();}
   }
 });
 
 test('a refused change is reported once and the goal stays on hold',async()=>{
   const f=await started();try{
-    f.a.session.usedPercent=96;await f.engine.pollRuns();assert.equal((await f.ask('i')).account,'j');
+    f.a.session.usedPercent=98;await f.engine.pollRuns();assert.equal((await f.ask('i')).account,'j');
     for(let i=0;i<3;i++){const answer=await f.ask('i',{failed:'j'});assert.equal(answer.hold,true);assert.equal(answer.account,undefined);await f.engine.pollRuns();}
     assert.equal(f.stops(),0);assert.equal(f.store.events().filter(e=>e.level==='error').length,1);
   }finally{f.close();}
 });
 
 test('a new goal turn starts on the account the scheduler chose',async()=>{
-  const f=pair();try{f.a.session.usedPercent=96;await f.engine.tick();assert.equal(f.engine.runs()[0].accountId,'b');assert.equal((await f.ask('i')).account,'j');assert.deepEqual(await f.ask('j'),{hold:false});}finally{f.close();}
+  const f=pair();try{f.a.session.usedPercent=98;await f.engine.tick();assert.equal(f.engine.runs()[0].accountId,'b');assert.equal((await f.ask('i')).account,'j');assert.deepEqual(await f.ask('j'),{hold:false});}finally{f.close();}
 });
 
 test('your own conversation in a shared profile changes account or waits, without the hold option',async()=>{
-  const f=pair();try{
+  const f=pair();f.engine.setProfile('pool',{stay:false});try{
     await f.t3.dispatch({type:'thread.create',threadId:'mine',projectId:'repo',modelSelection:{instanceId:'pool'}});
     f.t3.shell.threads=[{id:'mine',title:'Mine',projectId:'repo',modelSelection:{instanceId:'pool'},session:{status:'running'}}];
     const ask=(account,id='h')=>f.engine.gate.decide({provider:'codex',session:'session-mine',id,account});
@@ -114,6 +114,63 @@ test('your own conversation in a shared profile changes account or waits, withou
     // The same accounts outside the shared profile keep their own setting.
     assert.deepEqual(await f.engine.gate.decide({provider:'codex',session:'session-mine',id:'x'}),{hold:false});
   }finally{f.close();}
+});
+
+// After a wait, each account of the shared profile serves two sessions in a row.
+const mine=f=>{f.t3.shell.threads=[{id:'mine',title:'Mine',projectId:'repo',modelSelection:{instanceId:'pool'},session:{status:'running'}}];return f.t3.dispatch({type:'thread.create',threadId:'mine',projectId:'repo',modelSelection:{instanceId:'pool'}}).then(()=>account=>f.engine.gate.decide({provider:'codex',session:'session-mine',id:'h',account}));};
+const fresh=()=>({usedPercent:0,resetsAt:later(5),windowDurationMins:300});
+test('a conversation waits for its own account when both sessions start again close together',async()=>{
+  const f=pair();try{
+    const ask=await mine(f);f.a.session.resetsAt=later(2);f.b.session.resetsAt=later(2.5);
+    f.a.session.usedPercent=98;assert.equal((await ask('i')).account,'j');assert.deepEqual(await ask('j'),{hold:false});
+    // Both at their limit: B waits for its own reset, half an hour after A.
+    f.b.session.usedPercent=98;assert.deepEqual(await ask('j'),{hold:true,until:f.b.session.resetsAt});
+    f.a.session=fresh();f.b.session.resetsAt=later(.5);assert.deepEqual(await ask('j'),{hold:true,until:f.b.session.resetsAt});
+    f.b.session=fresh();assert.deepEqual(await ask('j'),{hold:false});
+    // Its second session is spent: A has a full one.
+    f.b.session.usedPercent=98;assert.equal((await ask('j')).account,'i');
+    assert.equal(f.engine.snapshot().profiles.pool.using,'b');assert.equal(f.engine.snapshot().profiles.pool.stay,true);
+  }finally{f.close();}
+});
+test('a much later reset, a spent week or the other setting still changes account after a wait',async()=>{
+  for(const change of [f=>{f.b.session.resetsAt=later(3);},f=>{f.b.weekly.usedPercent=99;},f=>f.engine.setProfile('pool',{stay:false})]){
+    const f=pair();try{
+      const ask=await mine(f);f.a.session.usedPercent=98;f.b.session.usedPercent=98;f.b.session.resetsAt=later(.5);assert.equal((await ask('j')).hold,true);
+      await change(f);f.a.session=fresh();assert.equal((await ask('j')).account,'i');
+    }finally{f.close();}
+  }
+  const f=pair();try{assert.throws(()=>f.engine.setProfile('i',{stay:true}),/shared/);}finally{f.close();}
+});
+test('a goal also keeps its account after a wait, and when its reset is minutes away',async()=>{
+  const f=await started();try{
+    f.a.session.resetsAt=later(1);f.b.session.resetsAt=later(.5);f.a.session.usedPercent=98;f.b.session.usedPercent=98;
+    await f.engine.pollRuns();await f.ask('i');await f.engine.pollRuns();assert.equal(f.engine.runs()[0].status,'held');
+    f.b.session=fresh();await f.engine.pollRuns();assert.equal(f.engine.runs()[0].accountId,'a');assert.deepEqual(await f.ask('i'),{hold:true,until:f.a.session.resetsAt});
+    f.a.session=fresh();await f.engine.pollRuns();assert.deepEqual(await f.ask('i'),{hold:false});
+    f.a.session={...fresh(),usedPercent:98,resetsAt:later(.05)};await f.engine.pollRuns();assert.equal(f.engine.runs()[0].accountId,'a');assert.equal(f.stops(),0);
+  }finally{f.close();}
+});
+test('the quota Codex reports itself is used at once, for its own account only',async()=>{
+  const f=pair();try{
+    const ask=await mine(f),limits=(account,used,checkedAt=now())=>({account,checkedAt,primary:{usedPercent:used,windowDurationMins:300,resetsAt:Math.round(Date.parse(later(2))/1000)},secondary:{usedPercent:5,windowDurationMins:10080,resetsAt:Math.round(Date.parse(later(90))/1000)}});
+    const send=(account,l)=>f.engine.gate.decide({provider:'codex',session:'session-mine',id:'h',account,limits:l});
+    f.a.checkedAt=new Date(Date.now()-1000).toISOString();assert.deepEqual(await ask('i'),{hold:false});
+    for(const bad of [limits('j',98),limits('i',180),limits('i','98'),limits('i',98,'no'),limits('i',98,later(1)),limits('i',98,later(-1))])assert.deepEqual(await send('i',bad),{hold:false});
+    assert.equal((await send('i',limits('i',98))).account,'j');assert.equal(f.engine.snapshot().accounts[0].session.usedPercent,98);
+    f.a.checkedAt=new Date(Date.now()+1000).toISOString();assert.equal(f.engine.accounts()[0].session.usedPercent,0,'a newer T3 reading wins');
+  }finally{f.close();}
+});
+
+test('the interface lists every T3 conversation and explains what happens at a limit',()=>{
+  const instance=(id,shared)=>({id,name:id,driver:'codex',shared}),pool=instance('pool',['i','j']),policy=(holdConversations=false)=>({holdConversations});
+  const state={accounts:[{id:'a',name:'A',instances:[instance('i'),pool],policy:policy(),session:{usedPercent:40},weekly:{usedPercent:10}},{id:'b',name:'B',instances:[instance('j'),pool],policy:policy(true),weekly:{usedPercent:20}}],
+    profiles:{pool:{stay:true,using:'b'}},t3Projects:[{id:'x',title:'X'},{id:'empty',title:'Empty'}],
+    t3Threads:[{id:'1',projectId:'x',title:'Old',updatedAt:'2027-01-01'},{id:'2',projectId:'x',title:'Running',busy:true,updatedAt:'2027-01-02'},{id:'3',projectId:'x',title:'Used',goal:'Used',updatedAt:'2026-12-01'}]};
+  const [group,...others]=conversationChoices(state);assert.equal(others.length,0);assert.deepEqual(group.items.map(t=>[t.title,t.taken]),[['Running',false],['Old',false],['Used',true]]);
+  assert.equal(conversationChoices(state,{threadIds:['3']})[0].items[2].taken,false);
+  assert.deepEqual(profileAccounts(state,['pool']).map(a=>[a.name,a.session,a.weekly,a.inUse]),[['A',60,90,false],['B',null,80,true]]);assert.equal(profileAccounts(state,['j'])[0].inUse,false);
+  assert.match(atLimit(state,['pool']),/other account.*account in use/);state.profiles.pool.stay=false;assert.match(atLimit(state,['pool']),/first account/);
+  assert.match(atLimit(state,['i']),/provider stops it/);assert.match(atLimit(state,['i'],true),/waits for the reset/);assert.match(atLimit(state,['j']),/waits for the reset/);
 });
 
 test('T3 accounts own the shared profile, which reports no quota and exposes no path',async()=>{
@@ -177,6 +234,17 @@ test('the relay changes the account of a running Codex and stays invisible to T3
     // Two workspaces of one person have the same address.
     await writeFile(join(f.homes.a,'auth.json'),JSON.stringify({tokens:{id_token:jwt({email:'b@x'}),access_token:'a-3',refresh_token:'r',account_id:'a'}}));
     assert.deepEqual(await askRelay(f.relay.address,{use:'a'}),{account:'a'});assert.equal((await f.call(6,'turn/start')).result.token,'a-3');
+  }finally{await f.close();}
+});
+
+test('the relay reports the quota of the account in use, not a late one of the previous account',async()=>{
+  const f=await relayFixture();try{
+    await f.call(1,'initialize');f.send({method:'initialized'});await f.call(2,'x');
+    const report=(used,resetsAt,limitId='codex')=>f.relay.observe({limitId,primary:{usedPercent:used,windowDurationMins:300,resetsAt},secondary:{usedPercent:1,windowDurationMins:10080,resetsAt:resetsAt+9000}});
+    report(97,1000);report(10,1000,'other-model');const a=await askRelay(f.relay.address);assert.equal(a.limits.account,'a');assert.equal(a.limits.primary.usedPercent,97);
+    assert.deepEqual(await askRelay(f.relay.address,{use:'b'}),{account:'b'});
+    report(98,1001);assert.equal((await askRelay(f.relay.address)).limits,undefined);
+    report(3,1010);assert.deepEqual([(await askRelay(f.relay.address)).limits.account,f.relay.limits.primary.usedPercent],['b',3]);
   }finally{await f.close();}
 });
 
