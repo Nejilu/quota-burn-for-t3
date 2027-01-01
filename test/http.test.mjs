@@ -30,6 +30,7 @@ test('local HTTP API rejects cross-site requests and commands without session/CS
     const before=await fetch(origin+'/api/settings',{method:'PUT',headers:{Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify({mode:'active',pollSeconds:60})});assert.equal(before.status,403);
     const invalid=await fetch(origin+'/api/settings',{method:'PUT',headers:{Cookie:cookie,'Content-Type':'application/json','X-QP-CSRF':csrf},body:JSON.stringify({mode:'active',pollSeconds:0})});assert.equal(invalid.status,400);
     const state=await fetch(origin+'/api/state',{headers:{Cookie:cookie}}).then(r=>r.json());assert.equal(state.settings.mode,'observe');assert.equal(state.runs.length,0);
+    assert.deepEqual(await fetch(origin+'/api/weeks',{headers:{Cookie:cookie}}).then(r=>r.json()),{});
     const hold=(action,body={},headers={'X-QP-CSRF':csrf})=>fetch(`${origin}/api/holds/x/${action}`,{method:'POST',headers:{Cookie:cookie,'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
     assert.equal((await hold('pause',{},{})).status,403);for(const action of ['pause','release','auto-resume'])assert.equal((await hold(action,{enabled:true})).status,400);
     const exported=await fetch(origin+'/api/export',{headers:{Cookie:cookie}}).then(r=>r.json());assert.equal(exported.settings.mode,'observe');assert.ok(!JSON.stringify(exported).includes('access_token'));

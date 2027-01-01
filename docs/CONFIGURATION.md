@@ -310,6 +310,13 @@ Quotaburn also sets **`continueThreadsAfterServerUpdate: false` on the selected 
 project**. This affects restart recovery for manual chats in that project too.
 Other projects and the global restart preference are preserved.
 
+## Overview
+
+The chart shows the quota left on each account: the 5-hour quota over the last 24 hours,
+or the weekly quota over the last 10 days. The dashed part is an estimate up to the next
+reset. It follows the last 45 minutes for the 5-hour quota, and the last two days for
+the weekly one. Both stop at the account's limit.
+
 ## Statistics
 
 T3 and the agents show the time since a turn started, which keeps running while a hook

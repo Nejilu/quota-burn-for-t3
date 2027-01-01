@@ -60,14 +60,22 @@ export function threadAccount(state,instanceId) {
   const profile = state.profiles?.[instanceId];
   return profile ? profile.using : state.accounts.find(a => a.instances.some(i => i.id === instanceId))?.id || null;
 }
-// What the 5-hour quota becomes: the pace of the last 45 minutes, until the limit or
-// the reset, then full again. Points are [time, % left] and end with the current one.
-export function project(points,now,reset,busy,limit) {
-  if (!points.length || !(reset > now)) return [];
-  const level = points.at(-1)[1];
+// Points are [time, % left] and end with the current one. A pace is in % per millisecond.
+// 5-hour quota: the last 45 minutes, since the last reset.
+export function recentPace(points,now) {
   let first = points.at(-1);
   for (const p of [...points].reverse()) { if (now - p[0] > 2700000 || p[1] < first[1]) break; first = p; }
-  const pace = busy && now - first[0] >= 600000 ? (first[1] - level) / (now - first[0]) : 0;
+  return first && now - first[0] >= 600000 ? (first[1] - points.at(-1)[1]) / (now - first[0]) : 0;
+}
+// Weekly quota: all that the last two days used, nights and resets included.
+export function weeklyPace(points,now) {
+  const last = points.filter(p => now - p[0] <= 172800000), time = now - last[0]?.[0];
+  return time >= 21600000 ? last.reduce((sum,p,i) => sum + (i ? Math.max(0,last[i-1][1] - p[1]) : 0),0) / time : 0;
+}
+// What a quota becomes: this pace until the limit or the reset, then full again.
+export function project(points,now,reset,pace,limit) {
+  if (!points.length || !(reset > now)) return [];
+  const level = points.at(-1)[1];
   const end = pace > 0 ? Math.min(reset,now + Math.max(0,level - limit) / pace) : reset;
   const low = level - pace * (end - now);
   return [[now,level],[end,low],...(end < reset ? [[reset,low]] : []),[reset,100]];

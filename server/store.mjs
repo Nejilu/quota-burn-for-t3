@@ -26,6 +26,8 @@ export class Store {
   sample(account) { this.db.prepare('INSERT INTO samples(account,at,session,weekly,epoch) VALUES(?,?,?,?,?)').run(account.id,account.checkedAt,account.session?.usedPercent??null,account.weekly?.usedPercent??null,account.weekly?.resetsAt??null); this.db.prepare("DELETE FROM samples WHERE at < datetime('now','-30 days')").run(); }
   // The last reading of every ten minutes, over the last day.
   history(id) { return this.db.prepare('SELECT at,COALESCE(session,weekly) AS used FROM samples WHERE id IN (SELECT MAX(id) FROM samples WHERE account=? AND at>=? GROUP BY substr(at,1,15)) ORDER BY at').all(id,new Date(Date.now()-86400000).toISOString()); }
+  // The last weekly reading of every hour, over ten days.
+  weekHistory(id) { return this.db.prepare('SELECT at,weekly AS used FROM samples WHERE id IN (SELECT MAX(id) FROM samples WHERE account=? AND at>=? AND weekly IS NOT NULL GROUP BY substr(at,1,13)) ORDER BY at').all(id,new Date(Date.now()-10*86400000).toISOString()); }
   samples(id) { return this.db.prepare('SELECT at,weekly,epoch FROM samples WHERE account=? AND weekly IS NOT NULL ORDER BY at').all(id); }
   // Weekly quota in points, work and holds in milliseconds. An empty thread is unknown work.
   addUsage({thread,account,hour,weekly=0,worked=0,held=0}) { this.db.prepare('INSERT INTO usage VALUES(?,?,?,?,?,?) ON CONFLICT(hour,thread,account) DO UPDATE SET weekly=weekly+excluded.weekly,worked=worked+excluded.worked,held=held+excluded.held').run(thread,account,hour,weekly,worked,held); }
